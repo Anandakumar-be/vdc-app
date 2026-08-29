@@ -1495,7 +1495,7 @@ select.input-field {
   }
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 991px) {
   .sidebar {
     transform: translateX(-100%);
   }
