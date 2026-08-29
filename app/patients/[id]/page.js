@@ -3,6 +3,7 @@ import { use, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { getStatusBadge } from '../../../lib/data';
 import Modal from '../../../components/Modal';
+import MedicalHistoryForm, { parseMedicalHistory } from '../../../components/MedicalHistoryForm';
 
 export default function PatientProfile({ params }) {
   const { id } = use(params);
@@ -994,7 +995,16 @@ export default function PatientProfile({ params }) {
               {patient.address && <span className="profile-contact-item">📍 {patient.address}</span>}
             </div>
           </div>
-          <button className="btn btn-secondary" onClick={() => setShowEditModal(true)}>Edit Profile</button>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <Link 
+              href={`/appointments?patientId=${patient.id}&patientName=${encodeURIComponent(patient.name || '')}`} 
+              className="btn btn-primary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              📅 + Add Appointment
+            </Link>
+            <button className="btn btn-secondary" onClick={() => setShowEditModal(true)}>Edit Profile</button>
+          </div>
         </div>
       </div>
 
@@ -1115,17 +1125,53 @@ export default function PatientProfile({ params }) {
                 </div>
               </>
             )}
-            <div 
-              className="glass-card stat-card clickable" 
-              onClick={() => setShowNotesModal(true)}
-              data-tooltip="Click to view medical notes history"
-            >
-              <div className="stat-icon orange">📋</div>
-              <div className="stat-info">
-                <div className="stat-value" style={{ fontSize: '0.9rem', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '180px' }}>{patient.medicalHistory || 'None'}</div>
-                <div className="stat-label">Medical Notes</div>
-              </div>
-            </div>
+            {(() => {
+              const med = parseMedicalHistory(patient.medicalHistory || patient.medical_history);
+              const hasConditions = med.conditions && med.conditions.length > 0;
+              return (
+                <div 
+                  className="glass-card stat-card clickable" 
+                  onClick={() => setShowEditModal(true)}
+                  data-tooltip="Click to view or edit medical history"
+                  style={{ gridColumn: 'span 2' }}
+                >
+                  <div className="stat-icon orange">📋</div>
+                  <div className="stat-info" style={{ width: '100%' }}>
+                    <div className="stat-label" style={{ fontWeight: 600, color: 'var(--color-accent)', marginBottom: '4px' }}>Medical Information & History</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
+                      {hasConditions ? (
+                        med.conditions.map(c => (
+                          <span key={c} className="badge badge-pending" style={{ fontSize: '0.725rem' }}>⚕️ {c}</span>
+                        ))
+                      ) : null}
+                      {med.bloodGroup && (
+                        <span className="badge" style={{ fontSize: '0.725rem', background: 'rgba(59, 130, 246, 0.15)', color: 'var(--color-accent)', border: 'none' }}>🩸 {med.bloodGroup}</span>
+                      )}
+                      {med.bloodPressure === 'Yes' && (
+                        <span className="badge badge-pending" style={{ fontSize: '0.725rem' }}>⚠️ High/Low BP</span>
+                      )}
+                      {med.diabetes === 'Yes' && (
+                        <span className="badge badge-pending" style={{ fontSize: '0.725rem' }}>⚠️ Diabetes</span>
+                      )}
+                      {med.cardiacProblems === 'Yes' && (
+                        <span className="badge badge-pending" style={{ fontSize: '0.725rem' }}>⚠️ Cardiac</span>
+                      )}
+                      {med.pregnancy === 'Yes' && (
+                        <span className="badge badge-pending" style={{ fontSize: '0.725rem' }}>🤰 Pregnant {med.pregnancyMonths ? `(${med.pregnancyMonths}m)` : ''}</span>
+                      )}
+                      {med.legacyNotes && (
+                        <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)', fontStyle: 'italic', display: 'block', width: '100%', marginTop: '4px' }}>
+                          "{med.legacyNotes}"
+                        </span>
+                      )}
+                      {!hasConditions && !med.bloodGroup && !med.legacyNotes && med.bloodPressure !== 'Yes' && med.diabetes !== 'Yes' && (
+                        <span style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)' }}>No medical conditions reported.</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Appointment History */}
@@ -1976,8 +2022,11 @@ export default function PatientProfile({ params }) {
           <textarea className="input-field" placeholder="Full address..." rows={2} value={editFormData.address} onChange={e => setEditFormData({...editFormData, address: e.target.value})} />
         </div>
         <div className="input-group">
-          <label>Medical History</label>
-          <textarea className="input-field" placeholder="Allergies, conditions, medications..." rows={3} value={editFormData.medicalHistory} onChange={e => setEditFormData({...editFormData, medicalHistory: e.target.value})} />
+          <label>Medical History & Conditions</label>
+          <MedicalHistoryForm 
+            value={editFormData.medicalHistory} 
+            onChange={val => setEditFormData({...editFormData, medicalHistory: val})} 
+          />
         </div>
       </Modal>
 

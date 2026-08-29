@@ -377,7 +377,31 @@ export default function StaffManagementPage() {
                             }}>{s.status || 'Active'}</span>
                           </td>
                           <td style={{ padding: '16px 20px' }}>
-                            <button className="btn btn-ghost btn-sm" onClick={() => handleEditStaff(s)}>Edit</button>
+                            <div style={{ display: 'flex', gap: '4px' }}>
+                              <button className="btn btn-ghost btn-sm" onClick={() => handleEditStaff(s)}>Edit</button>
+                              <button 
+                                className="btn btn-ghost btn-sm" 
+                                style={{ color: 'var(--color-danger)' }}
+                                title="Delete Staff Account"
+                                onClick={async () => {
+                                  if (confirm(`Are you sure you want to delete staff account "${s.name}" (@${s.username})?`)) {
+                                    try {
+                                      const res = await fetch(`/api/staff/${s.id}`, { method: 'DELETE' });
+                                      if (res.ok) {
+                                        fetchData();
+                                      } else {
+                                        const err = await res.json().catch(() => ({}));
+                                        alert(err.error || 'Failed to delete staff member.');
+                                      }
+                                    } catch (err) {
+                                      alert('Failed to delete staff member.');
+                                    }
+                                  }
+                                }}
+                              >
+                                🗑️
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );

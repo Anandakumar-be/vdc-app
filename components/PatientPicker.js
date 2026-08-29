@@ -1,16 +1,24 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
 
-export default function PatientPicker({ patients, value, onChange }) {
+export default function PatientPicker({ patients = [], value, onChange }) {
   const [search, setSearch] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
 
-  const selectedPatient = patients.find(p => p.id === value);
-  const filtered = patients.filter(p => 
-    p.name.toLowerCase().includes(search.toLowerCase()) ||
-    p.phone.includes(search)
-  ).slice(0, 10);
+  const safePatients = Array.isArray(patients) ? patients : [];
+  const selectedPatient = safePatients.find(p => p && String(p.id) === String(value));
+
+  const filtered = safePatients.filter(p => {
+    if (!p) return false;
+    const q = (search || '').toLowerCase().trim();
+    if (!q) return true;
+    const nameMatch = (p.name || '').toLowerCase().includes(q);
+    const phoneMatch = String(p.phone || '').includes(q);
+    const emailMatch = (p.email || '').toLowerCase().includes(q);
+    const idMatch = String(p.id || '').toLowerCase().includes(q);
+    return nameMatch || phoneMatch || emailMatch || idMatch;
+  }).slice(0, 15);
 
   useEffect(() => {
     function handleClickOutside(event) {
@@ -23,7 +31,8 @@ export default function PatientPicker({ patients, value, onChange }) {
   }, []);
 
   const handleSelect = (patient) => {
-    onChange(patient.id, patient.name);
+    if (!patient) return;
+    onChange(patient.id, patient.name || 'Unnamed Patient');
     setSearch('');
     setIsOpen(false);
   };
@@ -36,8 +45,8 @@ export default function PatientPicker({ patients, value, onChange }) {
       >
         {selectedPatient ? (
           <div className="selected-item">
-            <span className="selected-name">{selectedPatient.name}</span>
-            <span className="selected-phone">{selectedPatient.phone}</span>
+            <span className="selected-name">{selectedPatient.name || 'Unnamed Patient'}</span>
+            <span className="selected-phone">{selectedPatient.phone || 'No phone'}</span>
           </div>
         ) : (
           <span className="placeholder">Select a patient...</span>
@@ -54,7 +63,7 @@ export default function PatientPicker({ patients, value, onChange }) {
               autoFocus
               type="text" 
               className="input-field picker-search-input" 
-              placeholder="Type to search..." 
+              placeholder="Search by name, phone, email..." 
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onClick={(e) => e.stopPropagation()}
@@ -64,12 +73,15 @@ export default function PatientPicker({ patients, value, onChange }) {
             {filtered.length > 0 ? (
               filtered.map(p => (
                 <div 
-                  key={p.id} 
+                  key={p.id || Math.random()} 
                   className={`picker-option ${p.id === value ? 'selected' : ''}`}
                   onClick={() => handleSelect(p)}
                 >
-                  <div className="option-name">{p.name}</div>
-                  <div className="option-sub">{p.phone} • {p.email}</div>
+                  <div className="option-name">{p.name || 'Unnamed Patient'}</div>
+                  <div className="option-sub">
+                    {p.phone || 'No phone'}
+                    {p.email ? ` • ${p.email}` : ''}
+                  </div>
                 </div>
               ))
             ) : (
@@ -187,3 +199,4 @@ export default function PatientPicker({ patients, value, onChange }) {
     </div>
   );
 }
+

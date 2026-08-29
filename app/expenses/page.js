@@ -781,7 +781,30 @@ export default function ExpensesPage() {
                         </td>
                         {!isReadOnly && (
                           <td style={{ padding: '16px 20px', textAlign: 'center' }}>
-                            <button className="btn btn-ghost btn-sm" onClick={() => handleEditExpense(exp)}>Edit</button>
+                            <div style={{ display: 'flex', gap: '4px', justifyContent: 'center' }}>
+                              <button className="btn btn-ghost btn-sm" onClick={() => handleEditExpense(exp)}>Edit</button>
+                              <button 
+                                className="btn btn-ghost btn-sm" 
+                                style={{ color: 'var(--color-danger)' }}
+                                title="Delete Expense"
+                                onClick={async () => {
+                                  if (confirm(`Are you sure you want to delete expense of ₹${parseFloat(exp.amount).toLocaleString()} (${exp.vendor_name || 'Expense'})?`)) {
+                                    try {
+                                      const res = await fetch(`/api/expenses/${exp.id}`, { method: 'DELETE' });
+                                      if (res.ok) {
+                                        fetchAllData();
+                                      } else {
+                                        alert('Failed to delete expense.');
+                                      }
+                                    } catch (err) {
+                                      alert('Error deleting expense.');
+                                    }
+                                  }
+                                }}
+                              >
+                                🗑️
+                              </button>
+                            </div>
                           </td>
                         )}
                       </tr>

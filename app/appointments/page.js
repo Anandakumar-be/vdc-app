@@ -58,6 +58,15 @@ export default function AppointmentsPage() {
     fetchAppointments();
     fetchPatients();
     fetchFollowups();
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const pid = params.get('patientId');
+      const pname = params.get('patientName');
+      if (pid) {
+        setNewAppt(prev => ({ ...prev, patientId: pid, patientName: pname || '' }));
+        setShowModal(true);
+      }
+    }
   }, []);
 
   async function fetchAppointments() {
