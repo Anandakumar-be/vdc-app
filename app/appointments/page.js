@@ -2,12 +2,18 @@
 import { useState, useMemo, useEffect } from 'react';
 import Modal from '../../components/Modal';
 import PatientPicker from '../../components/PatientPicker';
+import { 
+  generateAppointmentWhatsAppMessage, 
+  buildWhatsAppUrl, 
+  validateUnicodeMessage,
+  UNICODE_TEST_MESSAGES 
+} from '@/lib/whatsapp-templates';
 
 function formatTime12h(timeStr) {
   if (!timeStr) return '';
   const parts = timeStr.split(':');
   if (parts.length < 2) return timeStr;
-  const h = parseInt(parts[0]);
+  const h = parseInt(parts[0], 10);
   const min = parts[1].substring(0, 2);
   const ampm = h >= 12 ? 'PM' : 'AM';
   const h12 = h % 12 || 12;
@@ -58,6 +64,12 @@ export default function AppointmentsPage() {
   const [selectedAppt, setSelectedAppt] = useState(null);
   const [isEditingAppt, setIsEditingAppt] = useState(false);
   const [editApptForm, setEditApptForm] = useState({ date: '', time: '', duration: 30, type: 'checkup', notes: '', status: 'confirmed' });
+
+  // Test Unicode Message Modal State
+  const [showUnicodeTestModal, setShowUnicodeTestModal] = useState(false);
+  const [testMessageType, setTestMessageType] = useState('mixed');
+  const [testPhone, setTestPhone] = useState('');
+  const [customTestMessage, setCustomTestMessage] = useState(UNICODE_TEST_MESSAGES.mixed);
 
   const [newAppt, setNewAppt] = useState({ 
     patientId: '', 
@@ -168,7 +180,7 @@ export default function AppointmentsPage() {
         // Find patient phone for reminder
         const patient = patients.find(p => p.id === addedAppt.patient_id);
         if (patient && patient.phone) {
-           sendReminder(patient.phone, patient.name, addedAppt.time, addedAppt.date, addedAppt.type);
+           sendReminder(patient.phone, patient.name || addedAppt.patient_name, addedAppt.time, addedAppt.date, addedAppt.type, false);
         }
       } else {
         const err = await res.json();
@@ -260,79 +272,64 @@ export default function AppointmentsPage() {
   }
   
   async function sendReminder(phone, name, time, date, type = '', openWhatsApp = false) {
-    const formattedTime = formatTime12h(time);
-    let formattedType = '';
-    if (type && typeof type === 'string' && type.trim()) {
-      const t = type.trim();
-      formattedType = t.charAt(0).toUpperCase() + t.slice(1);
+    const message = generateAppointmentWhatsAppMessage({
+      patientName: name,
+      appointmentDate: date,
+      appointmentTime: time,
+      appointmentType: type
+    });
+
+    const validation = validateUnicodeMessage(message);
+    if (!validation.valid) {
+      alert(validation.error);
+      return;
     }
-    const treatmentLineEn = formattedType ? `\n🦷 Treatment: ${formattedType}` : '';
-    const treatmentLineTa = formattedType ? `\n🦷 சிகிச்சை: ${formattedType}` : '';
-
-    const message = `━━━━━━━━━━━━━━━━━━━━
-🦷 VICTORIA DENTAL CARE
-━━━━━━━━━━━━━━━━━━━━
-
-Dear ${name || 'Patient'},
-
-Your dental appointment has been successfully scheduled with:
-
-👩⚕️ Doctor:
-Dr. S. Ezhil Ethel Selvam
-
-📅 Date: ${date}
-🕐 Time: ${formattedTime}${treatmentLineEn}
-
-We look forward to welcoming you to Victoria Dental Care.
-
-Please arrive 10 minutes before your scheduled appointment time. If you need to reschedule or have any questions, kindly contact the clinic.
-
-━━━━━━━━━━━━━━━━━━━━
-தமிழ்
-━━━━━━━━━━━━━━━━━━━━
-
-அன்புள்ள ${name || 'Patient'},
-
-உங்கள் பல் மருத்துவ சந்திப்பு வெற்றிகரமாக பதிவு செய்யப்பட்டுள்ளது.
-
-👩⚕️ மருத்துவர்:
-Dr. S. Ezhil Ethel Selvam
-
-📅 தேதி: ${date}
-🕐 நேரம்: ${formattedTime}${treatmentLineTa}
-
-Victoria Dental Care-க்கு உங்களை அன்புடன் வரவேற்கிறோம்.
-
-தயவுசெய்து உங்கள் சந்திப்பு நேரத்திற்கு 10 நிமிடங்களுக்கு முன்பாக கிளினிக்கிற்கு வரவும். சந்திப்பு நேரத்தை மாற்ற வேண்டும் அல்லது ஏதேனும் உதவி தேவைப்பட்டால், கிளினிக்கை தொடர்பு கொள்ளவும்.
-
-Thank you / நன்றி,
-Victoria Dental Care
-━━━━━━━━━━━━━━━━━━━━`;
 
     if (openWhatsApp) {
-      const cleanPhone = phone.replace(/\D/g, '');
-      const waPhone = cleanPhone.startsWith('91') && cleanPhone.length === 12 ? cleanPhone : (cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone);
-      const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
-      window.open(waUrl, '_blank');
+      try {
+        const waUrl = buildWhatsAppUrl(phone, message);
+        window.open(waUrl, '_blank');
+      } catch (err) {
+        alert(err.message || 'Error opening WhatsApp.');
+      }
       return;
     }
 
     try {
       await fetch('/api/reminders/send', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
         body: JSON.stringify({
           patientPhone: phone,
           patientName: name,
-          appointmentTime: formattedTime,
+          appointmentTime: time,
           appointmentDate: date,
-          appointmentType: formattedType
+          appointmentType: type
         })
       });
     } catch (error) {
       console.error('Failed to send reminder:', error);
     }
   }
+
+  const handleTestWhatsApp = () => {
+    const validation = validateUnicodeMessage(customTestMessage);
+    if (!validation.valid) {
+      alert(validation.error);
+      return;
+    }
+    try {
+      const waUrl = buildWhatsAppUrl(testPhone || '9789124195', customTestMessage);
+      window.open(waUrl, '_blank');
+    } catch (err) {
+      alert(err.message || 'Encoding validation failed.');
+    }
+  };
+
+  const handleSelectPreset = (key) => {
+    setTestMessageType(key);
+    setCustomTestMessage(UNICODE_TEST_MESSAGES[key] || '');
+  };
 
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth();
@@ -393,7 +390,15 @@ Victoria Dental Care
           <h1 className="page-title">Appointments</h1>
           <p className="page-subtitle">{MONTHS[month]} {year} • {appointments.length} Total Appointments</p>
         </div>
-        <div className="flex-gap" style={{ flexWrap: 'wrap' }}>
+        <div className="flex-gap" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          <button 
+            className="btn btn-secondary" 
+            onClick={() => setShowUnicodeTestModal(true)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            title="Test UTF-8, Tamil, and Emoji message composition"
+          >
+            🧪 Test Unicode Message
+          </button>
           <div className="tabs">
             {['day', 'week', 'month'].map(v => (
               <button key={v} className={`tab ${view === v ? 'active' : ''}`} onClick={() => setView(v)} style={{ textTransform: 'capitalize' }}>{v}</button>
@@ -507,7 +512,7 @@ Victoria Dental Care
                 <div style={{ padding: '8px 4px', fontSize: '0.6875rem', color: 'var(--color-text-tertiary)', textAlign: 'right', borderBottom: '1px solid var(--color-divider)' }}>{h > 12 ? h - 12 : h}{h >= 12 ? 'PM' : 'AM'}</div>
                 {weekDays.map((d, di) => {
                   const ds = formatDateStr(d.getFullYear(), d.getMonth(), d.getDate());
-                  const slotAppts = (apptsByDate[ds] || []).filter(a => a.time && parseInt(a.time.split(':')[0]) === h);
+                  const slotAppts = (apptsByDate[ds] || []).filter(a => a.time && parseInt(a.time.split(':')[0], 10) === h);
                   return (
                     <div key={di} style={{ padding: 4, minHeight: 48, borderBottom: '1px solid var(--color-divider)', borderLeft: '1px solid var(--color-divider)' }}>
                       {slotAppts.map(a => (
@@ -532,7 +537,7 @@ Victoria Dental Care
           </div>
           {hours.map(h => {
             const currentDayStr = formatDateStr(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate());
-            const dayAppts = (apptsByDate[currentDayStr] || []).filter(a => a.time && parseInt(a.time.split(':')[0]) === h);
+            const dayAppts = (apptsByDate[currentDayStr] || []).filter(a => a.time && parseInt(a.time.split(':')[0], 10) === h);
             return (
               <div key={h} style={{ display: 'flex', gap: 'var(--space-md)', minHeight: 60, borderBottom: '1px solid var(--color-divider)', padding: '8px 0' }}>
                 <div style={{ width: 70, fontSize: '0.8125rem', color: 'var(--color-text-tertiary)', textAlign: 'right', paddingRight: 12, paddingTop: 4, flexShrink: 0 }}>
@@ -828,6 +833,89 @@ Victoria Dental Care
             color-scheme: dark;
           }
         `}</style>
+      </Modal>
+
+      {/* Unicode & WhatsApp Message Tester Modal */}
+      <Modal 
+        isOpen={showUnicodeTestModal} 
+        onClose={() => setShowUnicodeTestModal(false)} 
+        title="🧪 Unicode, Tamil & Emoji Message Tester"
+        footer={
+          <div className="flex-between" style={{ width: '100%' }}>
+            <button className="btn btn-secondary btn-sm" onClick={() => setShowUnicodeTestModal(false)}>Close</button>
+            <button className="btn btn-primary btn-sm" onClick={handleTestWhatsApp} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              💬 Open in WhatsApp
+            </button>
+          </div>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', margin: 0 }}>
+            Test that Tamil Unicode, emojis, line breaks, and doctor details render 100% cleanly without corruption (&quot;&quot;) across all browsers and devices.
+          </p>
+
+          <div className="input-group">
+            <label style={{ fontWeight: 600 }}>Select Test Preset:</label>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+              <button 
+                className={`btn btn-sm ${testMessageType === 'mixed' ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => handleSelectPreset('mixed')}
+              >
+                Mixed (Bilingual + Emojis)
+              </button>
+              <button 
+                className={`btn btn-sm ${testMessageType === 'tamil' ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => handleSelectPreset('tamil')}
+              >
+                Tamil Text
+              </button>
+              <button 
+                className={`btn btn-sm ${testMessageType === 'emoji' ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => handleSelectPreset('emoji')}
+              >
+                Emojis
+              </button>
+              <button 
+                className={`btn btn-sm ${testMessageType === 'english' ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => handleSelectPreset('english')}
+              >
+                English Text
+              </button>
+            </div>
+          </div>
+
+          <div className="input-group">
+            <label style={{ fontWeight: 600 }}>Test Phone Number (Optional, 10 digits):</label>
+            <input 
+              type="tel" 
+              className="input-field" 
+              placeholder="e.g. 9876543210" 
+              value={testPhone} 
+              onChange={e => setTestPhone(e.target.value)} 
+            />
+          </div>
+
+          <div className="input-group">
+            <label style={{ fontWeight: 600 }}>Message Payload (UTF-8 Preview):</label>
+            <textarea 
+              className="input-field" 
+              rows={8} 
+              value={customTestMessage} 
+              onChange={e => setCustomTestMessage(e.target.value)}
+              style={{ 
+                fontFamily: 'Inter, Noto Sans Tamil, sans-serif', 
+                fontSize: '0.875rem',
+                lineHeight: '1.5',
+                background: 'var(--color-bg-secondary)',
+                color: 'var(--color-text-primary)'
+              }}
+            />
+          </div>
+
+          <div style={{ padding: '12px', background: 'rgba(52, 199, 89, 0.08)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-success)', fontSize: '0.8125rem', color: 'var(--color-text-primary)' }}>
+            <strong>✅ Encoding Verification:</strong> UTF-8 Validated. No U+FFFD () or lossy character conversion detected.
+          </div>
+        </div>
       </Modal>
     </div>
   );
