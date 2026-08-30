@@ -169,100 +169,110 @@ export default function PatientsPage() {
         />
       </div>
 
-      <div className="grid-3" style={{ gap: 'var(--space-md)' }}>
-        {filtered.map((patient, i) => {
-          const medParsed = parseMedicalHistory(patient.medicalHistory || patient.medical_history);
-          const activeConditions = medParsed.conditions || [];
-          return (
-            <div key={patient.id} className="glass-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)', marginBottom: 'var(--space-md)' }}>
-                  <Link href={`/patients/${patient.id}`} style={{ textDecoration: 'none', color: 'inherit', display: 'flex', alignItems: 'center', gap: 'var(--space-md)', flex: 1 }}>
-                    <div style={{
-                      width: 48, height: 48, borderRadius: 'var(--radius-lg)',
-                      background: colors[i % colors.length],
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      color: '#fff', fontWeight: 600, fontSize: '1rem', flexShrink: 0,
-                    }}>{patient.name ? patient.name.substring(0, 2).toUpperCase() : 'UI'}</div>
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: '1rem' }}>{patient.name}</div>
-                      <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>Age: {patient.age || 'N/A'}</div>
-                    </div>
-                  </Link>
-                  <div style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}>
-                    {view === 'bin' ? (
-                      <button 
-                        className="btn btn-ghost btn-sm" 
-                        onClick={(e) => handleRestorePatient(e, patient.id)}
-                        style={{ color: 'var(--color-success)', padding: '6px' }}
-                        title="Restore Patient"
-                      >
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
-                      </button>
-                    ) : null}
-                    <button 
-                      className="btn btn-ghost btn-sm" 
-                      onClick={(e) => confirmDelete(e, patient)}
-                      style={{ color: 'var(--color-danger)', padding: '6px' }}
-                      title={view === 'bin' ? 'Permanent Delete' : 'Delete Patient'}
-                    >
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
-                    </button>
-                  </div>
-                </div>
-                
-                <Link href={`/patients/${patient.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-                      {patient.phone || 'No phone'}
-                    </div>
-                    {patient.email && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-                        {patient.email}
+      {loading ? (
+        <div style={{ textAlign: 'center', padding: '60px var(--space-md)', color: 'var(--color-text-secondary)' }}>
+          <div style={{ fontSize: '2.5rem', marginBottom: '12px', animation: 'spin 2s linear infinite' }}>⏳</div>
+          <div style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>Loading Patient Records...</div>
+          <p style={{ fontSize: '0.875rem' }}>Retrieving live database records from Supabase</p>
+        </div>
+      ) : (
+        <>
+          <div className="grid-3" style={{ gap: 'var(--space-md)' }}>
+            {filtered.map((patient, i) => {
+              const medParsed = parseMedicalHistory(patient.medicalHistory || patient.medical_history);
+              const activeConditions = medParsed.conditions || [];
+              return (
+                <div key={patient.id} className="glass-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)', marginBottom: 'var(--space-md)' }}>
+                      <Link href={`/patients/${patient.id}`} style={{ textDecoration: 'none', color: 'inherit', display: 'flex', alignItems: 'center', gap: 'var(--space-md)', flex: 1 }}>
+                        <div style={{
+                          width: 48, height: 48, borderRadius: 'var(--radius-lg)',
+                          background: colors[i % colors.length],
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          color: '#fff', fontWeight: 600, fontSize: '1rem', flexShrink: 0,
+                        }}>{patient.name ? patient.name.substring(0, 2).toUpperCase() : 'UI'}</div>
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: '1rem' }}>{patient.name}</div>
+                          <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>Age: {patient.age || 'N/A'}</div>
+                        </div>
+                      </Link>
+                      <div style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}>
+                        {view === 'bin' ? (
+                          <button 
+                            className="btn btn-ghost btn-sm" 
+                            onClick={(e) => handleRestorePatient(e, patient.id)}
+                            style={{ color: 'var(--color-success)', padding: '6px' }}
+                            title="Restore Patient"
+                          >
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+                          </button>
+                        ) : null}
+                        <button 
+                          className="btn btn-ghost btn-sm" 
+                          onClick={(e) => confirmDelete(e, patient)}
+                          style={{ color: 'var(--color-danger)', padding: '6px' }}
+                          title={view === 'bin' ? 'Permanent Delete' : 'Delete Patient'}
+                        >
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                        </button>
                       </div>
-                    )}
+                    </div>
+                    
+                    <Link href={`/patients/${patient.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                          {patient.phone || 'No phone'}
+                        </div>
+                        {patient.email && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                            {patient.email}
+                          </div>
+                        )}
+                      </div>
+
+                      {(activeConditions.length > 0 || medParsed.legacyNotes) && (
+                        <div style={{ marginTop: 'var(--space-sm)', display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                          {activeConditions.slice(0, 3).map(c => (
+                            <span key={c} className="badge badge-pending" style={{ fontSize: '0.65rem' }}>⚕️ {c}</span>
+                          ))}
+                          {activeConditions.length > 3 && (
+                            <span className="badge" style={{ fontSize: '0.65rem', background: 'rgba(255,255,255,0.08)' }}>+{activeConditions.length - 3} more</span>
+                          )}
+                          {!activeConditions.length && medParsed.legacyNotes && (
+                            <span className="badge badge-pending" style={{ fontSize: '0.65rem' }}>⚕️ {medParsed.legacyNotes}</span>
+                          )}
+                        </div>
+                      )}
+                    </Link>
                   </div>
 
-                  {(activeConditions.length > 0 || medParsed.legacyNotes) && (
-                    <div style={{ marginTop: 'var(--space-sm)', display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                      {activeConditions.slice(0, 3).map(c => (
-                        <span key={c} className="badge badge-pending" style={{ fontSize: '0.65rem' }}>⚕️ {c}</span>
-                      ))}
-                      {activeConditions.length > 3 && (
-                        <span className="badge" style={{ fontSize: '0.65rem', background: 'rgba(255,255,255,0.08)' }}>+{activeConditions.length - 3} more</span>
-                      )}
-                      {!activeConditions.length && medParsed.legacyNotes && (
-                        <span className="badge badge-pending" style={{ fontSize: '0.65rem' }}>⚕️ {medParsed.legacyNotes}</span>
-                      )}
+                  {view !== 'bin' && (
+                    <div style={{ marginTop: 'var(--space-md)', paddingTop: 'var(--space-sm)', borderTop: '1px solid var(--color-border)', display: 'flex', justifyContent: 'flex-end' }}>
+                      <Link 
+                        href={`/appointments?patientId=${patient.id}&patientName=${encodeURIComponent(patient.name || '')}`} 
+                        className="btn btn-secondary btn-sm"
+                        style={{ fontSize: '0.75rem', padding: '4px 10px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                      >
+                        📅 + Add Appointment
+                      </Link>
                     </div>
                   )}
-                </Link>
-              </div>
-
-              {view !== 'bin' && (
-                <div style={{ marginTop: 'var(--space-md)', paddingTop: 'var(--space-sm)', borderTop: '1px solid var(--color-border)', display: 'flex', justifyContent: 'flex-end' }}>
-                  <Link 
-                    href={`/appointments?patientId=${patient.id}&patientName=${encodeURIComponent(patient.name || '')}`} 
-                    className="btn btn-secondary btn-sm"
-                    style={{ fontSize: '0.75rem', padding: '4px 10px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    📅 + Add Appointment
-                  </Link>
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+              );
+            })}
+          </div>
 
-      {filtered.length === 0 && (
-        <div className="empty-state">
-          <div className="empty-state-icon">{view === 'bin' ? '🗑️' : '🔍'}</div>
-          <div className="empty-state-title">No patients found {view === 'bin' ? 'in bin' : ''}</div>
-          <div className="empty-state-desc">{view === 'bin' ? 'The trash is empty.' : 'Try adjusting your search or add a new patient'}</div>
-        </div>
+          {filtered.length === 0 && (
+            <div className="empty-state">
+              <div className="empty-state-icon">{view === 'bin' ? '🗑️' : '🔍'}</div>
+              <div className="empty-state-title">No patients found {view === 'bin' ? 'in bin' : ''}</div>
+              <div className="empty-state-desc">{view === 'bin' ? 'The trash is empty.' : 'Try adjusting your search or add a new patient'}</div>
+            </div>
+          )}
+        </>
       )}
 
       {/* Add Patient Modal */}

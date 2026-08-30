@@ -6,26 +6,42 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url)
     const showBin = searchParams.get('bin') === 'true'
+    const search = searchParams.get('search')
 
     const supabase = getDB()
 
-    let query = supabase
-      .from('patients')
-      .select('id, name, phone, email, age, address, medical_history, is_deleted, created_at, updated_at')
+    if (search && search.trim()) {
+      const q = search.trim()
+      const { data, error } = await supabase
+        .from('patients')
+        .select('id, name, phone, email, age, address, medical_history, is_deleted, created_at')
+        .eq('is_deleted', showBin ? 1 : 0)
+        .or(`name.ilike.%${q}%,phone.ilike.%${q}%,email.ilike.%${q}%,id.ilike.%${q}%`)
+        .order('name', { ascending: true })
+        .limit(100)
 
-    if (showBin) {
-      query = query.or('is_deleted.eq.1,is_deleted.eq.true')
-    } else {
-      query = query.or('is_deleted.eq.0,is_deleted.is.null,is_deleted.eq.false')
+      if (error) throw error
+      return NextResponse.json(data || [])
     }
 
-    const { data, error } = await query
-      .order('created_at', { ascending: false })
-      .range(0, 10000)
+    // Fetch all active/bin patients in parallel batches to handle the Supabase 1,000 row max limit cleanly
+    const batchSize = 1000
+    const batchPromises = [0, 1, 2, 3, 4, 5, 6, 7].map(i =>
+      supabase
+        .from('patients')
+        .select('id, name, phone, email, age, address, medical_history, is_deleted, created_at')
+        .eq('is_deleted', showBin ? 1 : 0)
+        .order('name', { ascending: true })
+        .range(i * batchSize, (i + 1) * batchSize - 1)
+    )
 
-    if (error) throw error
+    const results = await Promise.all(batchPromises)
+    for (const r of results) {
+      if (r.error) throw r.error
+    }
 
-    return NextResponse.json(data || [])
+    const allPatients = results.flatMap(r => r.data || [])
+    return NextResponse.json(allPatients)
   } catch (error) {
     console.error('[Patients:GET] Error:', error)
     return NextResponse.json({ error: error.message }, { status: 500 })
@@ -47,7 +63,7 @@ export async function POST(request) {
           name: body.name,
           phone: body.phone || '',
           email: body.email || '',
-          age: body.age || null,
+          age: body.age ? parseInt(body.age) : null,
           address: body.address || '',
           medical_history: body.medicalHistory || '',
           is_deleted: 0
@@ -75,6 +91,7 @@ export async function POST(request) {
 
     return NextResponse.json(patient, { status: 201 })
   } catch (error) {
+    console.error('[Patients:POST] Error:', error)
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 }

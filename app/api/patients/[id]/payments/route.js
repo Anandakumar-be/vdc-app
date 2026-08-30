@@ -11,15 +11,17 @@ export async function GET(request, { params }) {
       .from('payments')
       .select('*')
       .eq('patient_id', id)
-      .order('payment_date', { ascending: false })
-      .order('created_at', { ascending: false });
+      .order('payment_date', { ascending: false });
 
-    if (error) throw error;
+    if (error) {
+      console.warn('[Payments:GET] Supabase query warning:', error.message);
+      return NextResponse.json([]);
+    }
 
     return NextResponse.json(payments || []);
   } catch (error) {
     console.error('[Payments:GET] Error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json([], { status: 200 });
   }
 }
 

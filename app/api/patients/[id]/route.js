@@ -57,17 +57,18 @@ export async function PUT(request, { params }) {
     const supabase = getDB();
     const body = await request.json();
 
+    const updatePayload = {
+      name: body.name,
+      phone: body.phone || '',
+      email: body.email || '',
+      age: body.age ? parseInt(body.age) : null,
+      address: body.address || '',
+      medical_history: body.medicalHistory || ''
+    };
+
     const { data, error } = await supabase
       .from('patients')
-      .update({
-        name: body.name,
-        phone: body.phone,
-        email: body.email,
-        age: body.age,
-        address: body.address || '',
-        medical_history: body.medicalHistory,
-        due_date: body.dueDate || body.due_date || null
-      })
+      .update(updatePayload)
       .eq('id', id)
       .select();
 

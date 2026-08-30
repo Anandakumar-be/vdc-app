@@ -1,13 +1,21 @@
-import { useState, useEffect } from 'react';
+'use client';
+import { useState, useEffect, useRef } from 'react';
 import { useTheme } from './ThemeProvider';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 
 export default function TopBar({ onMenuClick }) {
   const { theme, toggleTheme } = useTheme();
   const router = useRouter();
   const [user, setUser] = useState(null);
-
   const [unreadCount, setUnreadCount] = useState(0);
+
+  // Global search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState({ patients: [], appointments: [] });
+  const [isSearching, setIsSearching] = useState(false);
+  const [showSearchDropdown, setShowSearchDropdown] = useState(false);
+  const searchContainerRef = useRef(null);
 
   useEffect(() => {
     const savedUser = localStorage.getItem('user');
@@ -23,8 +31,58 @@ export default function TopBar({ onMenuClick }) {
     };
 
     fetchUnread();
-    const interval = setInterval(fetchUnread, 10000); // Update every 10s
+    const interval = setInterval(fetchUnread, 15000);
     return () => clearInterval(interval);
+  }, []);
+
+  // Handle global search debounce
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setSearchResults({ patients: [], appointments: [] });
+      setIsSearching(false);
+      return;
+    }
+
+    setIsSearching(true);
+    const handler = setTimeout(async () => {
+      try {
+        const [patientsRes, apptsRes] = await Promise.all([
+          fetch(`/api/patients?search=${encodeURIComponent(searchQuery.trim())}`).then(r => r.json()).catch(() => []),
+          fetch('/api/appointments').then(r => r.json()).catch(() => [])
+        ]);
+
+        const matchingPatients = Array.isArray(patientsRes) ? patientsRes.slice(0, 5) : [];
+        const q = searchQuery.toLowerCase().trim();
+        const matchingAppts = (Array.isArray(apptsRes) ? apptsRes : []).filter(a => {
+          const pName = (a.patient_name || a.patientName || '').toLowerCase();
+          const notes = (a.notes || '').toLowerCase();
+          const type = (a.type || '').toLowerCase();
+          return pName.includes(q) || notes.includes(q) || type.includes(q);
+        }).slice(0, 3);
+
+        setSearchResults({
+          patients: matchingPatients,
+          appointments: matchingAppts
+        });
+      } catch (err) {
+        console.error('[GlobalSearch] Error:', err);
+      } finally {
+        setIsSearching(false);
+      }
+    }, 250);
+
+    return () => clearTimeout(handler);
+  }, [searchQuery]);
+
+  // Click outside to dismiss search dropdown
+  useEffect(() => {
+    function handleClickOutside(e) {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
+        setShowSearchDropdown(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
   const handleLogout = async () => {
@@ -39,17 +97,115 @@ export default function TopBar({ onMenuClick }) {
     window.location.href = '/login';
   };
 
+  const hasResults = searchResults.patients.length > 0 || searchResults.appointments.length > 0;
 
   return (
     <header className="topbar">
-      <div className="topbar-left">
+      <div className="topbar-left" ref={searchContainerRef} style={{ position: 'relative' }}>
         <button className="topbar-icon-btn mobile-menu-btn" onClick={onMenuClick} aria-label="Menu">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
           </svg>
         </button>
-        <input type="text" className="input-field input-search topbar-search" placeholder="Search patients, appointments..." />
+
+        <div style={{ position: 'relative', width: '100%', maxWidth: '380px' }}>
+          <input 
+            type="text" 
+            className="input-field input-search topbar-search" 
+            placeholder="Search patients, appointments..." 
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setShowSearchDropdown(true);
+            }}
+            onFocus={() => setShowSearchDropdown(true)}
+          />
+          {searchQuery && (
+            <button 
+              onClick={() => { setSearchQuery(''); setShowSearchDropdown(false); }}
+              style={{
+                position: 'absolute',
+                right: '10px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--color-text-tertiary)',
+                cursor: 'pointer',
+                fontSize: '0.85rem'
+              }}
+            >
+              ✕
+            </button>
+          )}
+        </div>
+
+        {/* Global Live Search Results Dropdown */}
+        {showSearchDropdown && searchQuery.trim() && (
+          <div className="global-search-dropdown glass-card">
+            {isSearching ? (
+              <div style={{ padding: '16px', textAlign: 'center', color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
+                Searching database...
+              </div>
+            ) : hasResults ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {searchResults.patients.length > 0 && (
+                  <div>
+                    <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', color: 'var(--color-accent)', fontWeight: 700, padding: '4px 8px' }}>
+                      👤 Patients ({searchResults.patients.length})
+                    </div>
+                    {searchResults.patients.map(p => (
+                      <div 
+                        key={p.id} 
+                        className="search-result-item"
+                        onClick={() => {
+                          setShowSearchDropdown(false);
+                          setSearchQuery('');
+                          router.push(`/patients/${p.id}`);
+                        }}
+                      >
+                        <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{p.name}</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                          📞 {p.phone || 'No phone'} {p.age ? `• Age ${p.age}` : ''}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {searchResults.appointments.length > 0 && (
+                  <div style={{ marginTop: searchResults.patients.length > 0 ? '6px' : 0 }}>
+                    <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', color: 'var(--color-warning)', fontWeight: 700, padding: '4px 8px' }}>
+                      📅 Appointments ({searchResults.appointments.length})
+                    </div>
+                    {searchResults.appointments.map(a => (
+                      <div 
+                        key={a.id} 
+                        className="search-result-item"
+                        onClick={() => {
+                          setShowSearchDropdown(false);
+                          setSearchQuery('');
+                          router.push('/appointments');
+                        }}
+                      >
+                        <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>{a.patient_name || a.patientName || 'Appointment'}</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                          {a.date} at {a.time} • <span style={{ textTransform: 'capitalize' }}>{a.type}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ padding: '16px', textAlign: 'center', color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
+                No matching patients or appointments found in database.
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
       <div className="topbar-right">
         <button className="topbar-icon-btn" onClick={toggleTheme} aria-label="Toggle theme" title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}>
           {theme === 'light' ? (
@@ -58,7 +214,7 @@ export default function TopBar({ onMenuClick }) {
             </svg>
           ) : (
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+              <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="12" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
             </svg>
           )}
         </button>
@@ -77,7 +233,32 @@ export default function TopBar({ onMenuClick }) {
       </div>
       <style jsx>{`
         .mobile-menu-btn { display: none; }
-        @media (max-width: 1024px) { .mobile-menu-btn { display: flex; } }
+        @media (max-width: 991px) { .mobile-menu-btn { display: flex; } }
+        .global-search-dropdown {
+          position: absolute;
+          top: calc(100% + 8px);
+          left: 0;
+          width: 100%;
+          min-width: 320px;
+          max-width: 420px;
+          padding: 8px;
+          border-radius: var(--radius-lg);
+          background: var(--color-bg-primary);
+          box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--color-border);
+          z-index: 1000;
+          max-height: 400px;
+          overflow-y: auto;
+          animation: fadeIn 0.2s ease;
+        }
+        .search-result-item {
+          padding: 8px 12px;
+          border-radius: var(--radius-md);
+          cursor: pointer;
+          transition: all 0.2s ease;
+        }
+        .search-result-item:hover {
+          background: rgba(0, 122, 255, 0.12);
+        }
       `}</style>
     </header>
   );
