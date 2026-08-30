@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDB } from "@/lib/db";
+import { isAuthorizedUser } from "@/lib/auth";
 
 export async function GET() {
   try {
@@ -22,6 +23,10 @@ export async function GET() {
 
 export async function POST(request) {
   try {
+    if (!isAuthorizedUser(request, ['admin', 'super_admin'])) {
+      return NextResponse.json({ error: "Permission Denied: Only administrators can modify clinic settings." }, { status: 403 });
+    }
+
     const db = getDB();
     const body = await request.json();
 

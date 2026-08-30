@@ -1,8 +1,13 @@
 import { NextResponse } from 'next/server';
 import { getDB } from '@/lib/db';
+import { isAuthorizedUser } from '@/lib/auth';
 
-export async function GET() {
+export async function GET(request) {
   try {
+    if (!isAuthorizedUser(request, ['admin', 'super_admin', 'accountant'])) {
+      return NextResponse.json({ error: 'Permission Denied: Unauthorized access to financial revenue data.' }, { status: 403 });
+    }
+
     const supabase = getDB();
 
     // Fetch prescriptions, treatments, and payments in parallel

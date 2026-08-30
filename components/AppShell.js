@@ -45,14 +45,38 @@ export default function AppShell({ children }) {
 
   const role = user?.role ? String(user.role).toLowerCase().trim() : null;
 
-  // Route-based checks matching user permissions
+  // Strict route-based authorization check matching user role
   const isAuthorized = () => {
-    if (!role || role === 'admin' || role === 'super_admin' || role === 'doctor' || role === 'staff') return true;
+    if (!role || role === 'admin' || role === 'super_admin' || role === 'doctor') {
+      return true;
+    }
 
     if (pathname.startsWith('/staff')) {
       return role === 'admin' || role === 'super_admin';
     }
 
+    if (pathname.startsWith('/settings')) {
+      return role === 'admin' || role === 'super_admin';
+    }
+
+    if (pathname.startsWith('/dashboard/revenue')) {
+      return role === 'admin' || role === 'super_admin' || role === 'accountant';
+    }
+
+    if (pathname.startsWith('/reports/outstanding')) {
+      return role === 'admin' || role === 'super_admin' || role === 'accountant';
+    }
+
+    if (pathname.startsWith('/expenses')) {
+      return role === 'admin' || role === 'super_admin' || role === 'accountant' || role === 'dentist';
+    }
+
+    if (pathname.startsWith('/inventory')) {
+      return role === 'admin' || role === 'super_admin' || role === 'dentist' || role === 'assistant';
+    }
+
+    // Public / operational clinic routes allowed for receptionist and all staff
+    // (/, /patients, /appointments, /reports/follow-ups, /reports/reminders, /notifications)
     return true;
   };
 
@@ -72,16 +96,23 @@ export default function AppShell({ children }) {
                 padding: 'var(--space-2xl)', 
                 textAlign: 'center', 
                 maxWidth: '600px', 
-                margin: '100px auto',
+                margin: '80px auto',
                 borderRadius: '16px',
-                border: '1px solid rgba(255,59,48,0.2)'
+                border: '1px solid rgba(255,59,48,0.25)'
               }}>
-                <div style={{ fontSize: '3rem', marginBottom: 'var(--space-md)' }}>🚫</div>
-                <h1 style={{ fontSize: '1.5rem', fontWeight: '700', marginBottom: 'var(--space-sm)' }}>Access Denied</h1>
-                <p style={{ color: 'var(--color-text-secondary)', marginBottom: 'var(--space-lg)' }}>
-                  You do not have the required permissions to view this section ({pathname}). If you believe this is an error, please contact your clinic administrator.
+                <div style={{ fontSize: '3.5rem', marginBottom: 'var(--space-md)' }}>🚫</div>
+                <h1 style={{ fontSize: '1.6rem', fontWeight: '700', marginBottom: 'var(--space-sm)' }}>Permission Denied</h1>
+                <p style={{ color: 'var(--color-text-secondary)', marginBottom: 'var(--space-xl)', fontSize: '0.95rem', lineHeight: 1.5 }}>
+                  You don&apos;t have permission to access this section. Please contact the administrator.
                 </p>
-                <button className="btn btn-primary" onClick={() => router.push('/')}>Go to Dashboard</button>
+                <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+                  <button className="btn btn-secondary" onClick={() => router.back()}>
+                    ⬅️ Go Back
+                  </button>
+                  <button className="btn btn-primary" onClick={() => router.push('/')}>
+                    🏠 Return to Dashboard
+                  </button>
+                </div>
               </div>
             )}
           </div>
