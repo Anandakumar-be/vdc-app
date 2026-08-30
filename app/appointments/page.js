@@ -168,7 +168,7 @@ export default function AppointmentsPage() {
         // Find patient phone for reminder
         const patient = patients.find(p => p.id === addedAppt.patient_id);
         if (patient && patient.phone) {
-           sendReminder(patient.phone, patient.name, addedAppt.time, addedAppt.date);
+           sendReminder(patient.phone, patient.name, addedAppt.time, addedAppt.date, addedAppt.type);
         }
       } else {
         const err = await res.json();
@@ -259,26 +259,60 @@ export default function AppointmentsPage() {
     }
   }
   
-  async function sendReminder(phone, name, time, date, openWhatsApp = false) {
-    let message = '';
-    
-    try {
-      const res = await fetch('/api/settings');
-      const settings = await res.json();
-      const template = settings?.reminder_template || `Hello [Name], your appointment is on [Date] at [Time].`;
-      
-      message = template
-        .replace(/\[Name\]/g, name)
-        .replace(/\[Date\]/g, date)
-        .replace(/\[Time\]/g, formatTime12h(time));
-    } catch (error) {
-      console.error('Error fetching template:', error);
-      message = `Hello ${name}, your dental appointment is scheduled on ${date} at ${formatTime12h(time)}.`;
+  async function sendReminder(phone, name, time, date, type = '', openWhatsApp = false) {
+    const formattedTime = formatTime12h(time);
+    let formattedType = '';
+    if (type && typeof type === 'string' && type.trim()) {
+      const t = type.trim();
+      formattedType = t.charAt(0).toUpperCase() + t.slice(1);
     }
+    const treatmentLineEn = formattedType ? `\n🦷 Treatment: ${formattedType}` : '';
+    const treatmentLineTa = formattedType ? `\n🦷 சிகிச்சை: ${formattedType}` : '';
+
+    const message = `━━━━━━━━━━━━━━━━━━━━
+🦷 VICTORIA DENTAL CARE
+━━━━━━━━━━━━━━━━━━━━
+
+Dear ${name || 'Patient'},
+
+Your dental appointment has been successfully scheduled with:
+
+👩⚕️ Doctor:
+Dr. S. Ezhil Ethel Selvam
+
+📅 Date: ${date}
+🕐 Time: ${formattedTime}${treatmentLineEn}
+
+We look forward to welcoming you to Victoria Dental Care.
+
+Please arrive 10 minutes before your scheduled appointment time. If you need to reschedule or have any questions, kindly contact the clinic.
+
+━━━━━━━━━━━━━━━━━━━━
+தமிழ்
+━━━━━━━━━━━━━━━━━━━━
+
+அன்புள்ள ${name || 'Patient'},
+
+உங்கள் பல் மருத்துவ சந்திப்பு வெற்றிகரமாக பதிவு செய்யப்பட்டுள்ளது.
+
+👩⚕️ மருத்துவர்:
+Dr. S. Ezhil Ethel Selvam
+
+📅 தேதி: ${date}
+🕐 நேரம்: ${formattedTime}${treatmentLineTa}
+
+Victoria Dental Care-க்கு உங்களை அன்புடன் வரவேற்கிறோம்.
+
+தயவுசெய்து உங்கள் சந்திப்பு நேரத்திற்கு 10 நிமிடங்களுக்கு முன்பாக கிளினிக்கிற்கு வரவும். சந்திப்பு நேரத்தை மாற்ற வேண்டும் அல்லது ஏதேனும் உதவி தேவைப்பட்டால், கிளினிக்கை தொடர்பு கொள்ளவும்.
+
+Thank you / நன்றி,
+Victoria Dental Care
+━━━━━━━━━━━━━━━━━━━━`;
 
     if (openWhatsApp) {
       const cleanPhone = phone.replace(/\D/g, '');
-      const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
+      const waPhone = cleanPhone.startsWith('91') && cleanPhone.length === 12 ? cleanPhone : (cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone);
+      const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
       window.open(waUrl, '_blank');
       return;
     }
@@ -290,9 +324,9 @@ export default function AppointmentsPage() {
         body: JSON.stringify({
           patientPhone: phone,
           patientName: name,
-          clinicName: 'Victoria Dental Care',
-          appointmentTime: time,
-          appointmentDate: date
+          appointmentTime: formattedTime,
+          appointmentDate: date,
+          appointmentType: formattedType
         })
       });
     } catch (error) {
@@ -656,13 +690,14 @@ export default function AppointmentsPage() {
               <div style={{ marginTop: '16px', borderTop: '1px solid var(--color-divider)', paddingTop: '16px' }}>
                   <button className="btn btn-secondary btn-sm" onClick={() => {
                      const p = patients.find(p => p.id === selectedAppt.patient_id);
-                     if (p && p.phone) {
-                       sendReminder(p.phone, p.name, selectedAppt.time, selectedAppt.date, true);
+                     const pPhone = (p && p.phone) || selectedAppt.patient_phone || '';
+                     if (pPhone) {
+                       sendReminder(pPhone, selectedAppt.patient_name || selectedAppt.patientName || p?.name, selectedAppt.time, selectedAppt.date, selectedAppt.type, true);
                      } else {
                        alert('Patient phone number not found.');
                      }
                   }}>
-                    💬 Send WhatsApp Reminder
+                    💬 Send WhatsApp Confirmation
                   </button>
               </div>
             </>
