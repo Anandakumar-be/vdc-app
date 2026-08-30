@@ -1,11 +1,10 @@
 'use client';
-import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-const allNavItems = [
+const navigationItems = [
   { label: 'Dashboard', href: '/', icon: '📊' },
-  { label: 'Revenue & Billing', href: '/dashboard/revenue', icon: '💰' },
+  { label: 'Revenue', href: '/dashboard/revenue', icon: '💰' },
   { label: 'Patients', href: '/patients', icon: '👤' },
   { label: 'Appointments', href: '/appointments', icon: '📅' },
   { label: 'Follow-Ups & Insights', href: '/reports/follow-ups', icon: '📈' },
@@ -20,53 +19,12 @@ const allNavItems = [
 
 export default function Sidebar({ isOpen, onClose }) {
   const pathname = usePathname();
-  const [userRole, setUserRole] = useState(null);
-
-  useEffect(() => {
-    const savedUser = localStorage.getItem('user');
-    if (savedUser) {
-      try {
-        const parsed = JSON.parse(savedUser);
-        if (parsed && parsed.role) {
-          setUserRole(parsed.role);
-        }
-      } catch (e) {
-        /* ignore corrupted user state */
-      }
-    }
-  }, []);
-
-  const role = userRole ? String(userRole).toLowerCase().trim() : null;
-
-  // Filter items based on user role restrictions
-  // Default to showing all items if role is admin, super_admin, doctor, staff, empty or unrecognized
-  const navItems = allNavItems.filter((item) => {
-    if (!role || role === 'admin' || role === 'super_admin' || role === 'doctor' || role === 'staff') {
-      return true;
-    }
-
-    if (role === 'receptionist') {
-      return ['Dashboard', 'Patients', 'Appointments', 'Follow-Ups & Insights', 'Notifications'].includes(item.label);
-    }
-    if (role === 'dentist') {
-      return ['Dashboard', 'Patients', 'Appointments', 'Expenses', 'Notifications'].includes(item.label);
-    }
-    if (role === 'accountant') {
-      return ['Dashboard', 'Revenue & Billing', 'Patients', 'Outstanding Dues', 'Expenses', 'Notifications'].includes(item.label);
-    }
-    if (role === 'assistant') {
-      return ['Dashboard', 'Patients', 'Appointments', 'Notifications'].includes(item.label);
-    }
-
-    // Default fallback so sidebar menu items never get hidden completely
-    return true;
-  });
 
   return (
     <>
       {isOpen && <div className="sidebar-backdrop" onClick={onClose} />}
       <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
-        {/* Branding & Logo */}
+        {/* Logo / Branding */}
         <Link href="/" className="sidebar-logo" style={{ textDecoration: 'none', padding: '16px 12px', display: 'flex', alignItems: 'center', gap: '12px', marginBottom: 'var(--space-md)' }}>
           <img 
             src="/assets/logo.png" 
@@ -80,9 +38,9 @@ export default function Sidebar({ isOpen, onClose }) {
           </div>
         </Link>
 
-        <div className="sidebar-section-label">Navigation Menu</div>
+        <div className="sidebar-section-label">Menu</div>
         <nav className="sidebar-nav">
-          {navItems.map((item) => {
+          {navigationItems.map((item) => {
             const isActive = pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href));
             return (
               <Link

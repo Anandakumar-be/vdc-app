@@ -53,22 +53,6 @@ export default function AppShell({ children }) {
       return role === 'admin' || role === 'super_admin';
     }
 
-    if (pathname.startsWith('/inventory')) {
-      return role === 'admin' || role === 'super_admin' || role === 'dentist' || role === 'assistant';
-    }
-
-    if (pathname.startsWith('/expenses')) {
-      return role === 'admin' || role === 'super_admin' || role === 'accountant' || role === 'dentist';
-    }
-
-    if (pathname.startsWith('/settings')) {
-      return role === 'admin' || role === 'super_admin';
-    }
-
-    if (pathname.startsWith('/reports')) {
-      return role === 'admin' || role === 'super_admin' || role === 'accountant';
-    }
-
     return true;
   };
 
