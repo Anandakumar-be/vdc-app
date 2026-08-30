@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import Modal from '../../components/Modal';
 import MedicalHistoryForm, { parseMedicalHistory } from '../../components/MedicalHistoryForm';
@@ -8,6 +8,9 @@ export default function PatientsPage() {
   const [patients, setPatients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 24;
+
   const [showModal, setShowModal] = useState(false);
   const [newPatient, setNewPatient] = useState({ name: '', phone: '', email: '', age: '', address: '', medicalHistory: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -32,6 +35,11 @@ export default function PatientsPage() {
   useEffect(() => {
     fetchPatients(view === 'bin');
   }, [view]);
+
+  // Reset pagination on search
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search]);
 
   async function handleDeletePatient() {
     if (!patientToDelete) return;
@@ -106,12 +114,22 @@ export default function PatientsPage() {
     }
   }
 
-  const filtered = patients.filter(p =>
-    (p.name || '').toLowerCase().includes(search.toLowerCase()) ||
-    (p.email || '').toLowerCase().includes(search.toLowerCase()) ||
-    (p.phone || '').includes(search) ||
-    (p.id || '').toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = useMemo(() => {
+    const q = (search || '').toLowerCase().trim();
+    if (!q) return patients;
+    return patients.filter(p =>
+      (p.name || '').toLowerCase().includes(q) ||
+      (p.email || '').toLowerCase().includes(q) ||
+      String(p.phone || '').includes(q) ||
+      String(p.id || '').toLowerCase().includes(q)
+    );
+  }, [patients, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const paginatedPatients = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, currentPage]);
 
   const colors = [
     'linear-gradient(135deg, #007aff, #5ac8fa)',
@@ -126,22 +144,24 @@ export default function PatientsPage() {
 
   return (
     <div className="stagger">
-      <div className="flex-between" style={{ marginBottom: 'var(--space-md)' }}>
+      {/* Header with perfectly aligned and wrapped buttons */}
+      <div className="flex-between" style={{ marginBottom: 'var(--space-md)', flexWrap: 'wrap', gap: 'var(--space-md)', alignItems: 'center' }}>
         <div>
           <h1 className="page-title">Patients {view === 'bin' && <span style={{ color: 'var(--color-danger)' }}>(Bin)</span>}</h1>
           <p className="page-subtitle">Manage your clinic&apos;s patient records and history</p>
         </div>
-        <div style={{ display: 'flex', gap: 'var(--space-md)' }}>
+        <div style={{ display: 'flex', gap: 'var(--space-md)', flexWrap: 'wrap', alignItems: 'center' }}>
           <button className={`btn ${view === 'bin' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setView(view === 'list' ? 'bin' : 'list')}>
             {view === 'list' ? '🗑️ View Bin' : '⬅️ Back to List'}
           </button>
-          <button className="btn btn-primary" onClick={() => setShowModal(true)}>
+          <button className="btn btn-primary" onClick={() => setShowModal(true)} style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             Add Patient
           </button>
         </div>
       </div>
 
+      {/* Patient Stats Banner */}
       <div style={{ marginBottom: 'var(--space-lg)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-md)' }}>
         <div className="glass-card stat-card" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)', padding: '20px' }}>
           <div style={{ 
@@ -158,17 +178,24 @@ export default function PatientsPage() {
         </div>
       </div>
 
-      <div style={{ marginBottom: 'var(--space-lg)' }}>
+      {/* Search Bar */}
+      <div style={{ marginBottom: 'var(--space-lg)', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
         <input
           type="text"
           className="input-field input-search"
-          placeholder="Search by name, email, or phone..."
+          placeholder="Search by name, email, phone, or ID..."
           value={search}
           onChange={e => setSearch(e.target.value)}
-          style={{ maxWidth: 480 }}
+          style={{ maxWidth: 480, flex: 1 }}
         />
+        {search && (
+          <button className="btn btn-ghost btn-sm" onClick={() => setSearch('')}>
+            Clear Search
+          </button>
+        )}
       </div>
 
+      {/* Patients Display Grid */}
       {loading ? (
         <div style={{ textAlign: 'center', padding: '60px var(--space-md)', color: 'var(--color-text-secondary)' }}>
           <div style={{ fontSize: '2.5rem', marginBottom: '12px', animation: 'spin 2s linear infinite' }}>⏳</div>
@@ -178,7 +205,7 @@ export default function PatientsPage() {
       ) : (
         <>
           <div className="grid-3" style={{ gap: 'var(--space-md)' }}>
-            {filtered.map((patient, i) => {
+            {paginatedPatients.map((patient, i) => {
               const medParsed = parseMedicalHistory(patient.medicalHistory || patient.medical_history);
               const activeConditions = medParsed.conditions || [];
               return (
@@ -265,6 +292,34 @@ export default function PatientsPage() {
             })}
           </div>
 
+          {/* Pagination Navigation */}
+          {filtered.length > pageSize && (
+            <div className="flex-between" style={{ marginTop: 'var(--space-xl)', padding: '16px 20px', background: 'var(--color-bg-secondary)', borderRadius: 'var(--radius-lg)', border: '1px solid var(--color-border)' }}>
+              <div style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
+                Showing <strong>{(currentPage - 1) * pageSize + 1}</strong> – <strong>{Math.min(currentPage * pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> patients
+              </div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button 
+                  className="btn btn-secondary btn-sm" 
+                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  disabled={currentPage === 1}
+                >
+                  ⬅️ Previous
+                </button>
+                <span style={{ fontSize: '0.875rem', fontWeight: 600, padding: '0 8px' }}>
+                  Page {currentPage} of {totalPages}
+                </span>
+                <button 
+                  className="btn btn-secondary btn-sm" 
+                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  disabled={currentPage === totalPages}
+                >
+                  Next ➡️
+                </button>
+              </div>
+            </div>
+          )}
+
           {filtered.length === 0 && (
             <div className="empty-state">
               <div className="empty-state-icon">{view === 'bin' ? '🗑️' : '🔍'}</div>
@@ -342,4 +397,3 @@ export default function PatientsPage() {
     </div>
   );
 }
-

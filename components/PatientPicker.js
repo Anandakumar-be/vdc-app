@@ -1,13 +1,15 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
 
-export default function PatientPicker({ patients = [], value, onChange }) {
+export default function PatientPicker({ patients = [], value, selectedName = '', onChange }) {
   const [search, setSearch] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
 
   const safePatients = Array.isArray(patients) ? patients : [];
   const selectedPatient = safePatients.find(p => p && String(p.id) === String(value));
+  const displayName = selectedPatient ? (selectedPatient.name || 'Unnamed Patient') : (selectedName || (value ? 'Selected Patient' : ''));
+  const displayPhone = selectedPatient ? (selectedPatient.phone || '') : '';
 
   const filtered = safePatients.filter(p => {
     if (!p) return false;
@@ -43,10 +45,10 @@ export default function PatientPicker({ patients = [], value, onChange }) {
         className={`patient-picker-input ${isOpen ? 'active' : ''}`}
         onClick={() => setIsOpen(true)}
       >
-        {selectedPatient ? (
+        {displayName ? (
           <div className="selected-item">
-            <span className="selected-name">{selectedPatient.name || 'Unnamed Patient'}</span>
-            <span className="selected-phone">{selectedPatient.phone || 'No phone'}</span>
+            <span className="selected-name">{displayName}</span>
+            {displayPhone && <span className="selected-phone">{displayPhone}</span>}
           </div>
         ) : (
           <span className="placeholder">Select a patient...</span>
@@ -63,7 +65,7 @@ export default function PatientPicker({ patients = [], value, onChange }) {
               autoFocus
               type="text" 
               className="input-field picker-search-input" 
-              placeholder="Search by name, phone, email..." 
+              placeholder="Search by name, phone, email, or ID..." 
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onClick={(e) => e.stopPropagation()}
@@ -81,6 +83,7 @@ export default function PatientPicker({ patients = [], value, onChange }) {
                   <div className="option-sub">
                     {p.phone || 'No phone'}
                     {p.email ? ` • ${p.email}` : ''}
+                    {p.age ? ` • Age ${p.age}` : ''}
                   </div>
                 </div>
               ))
@@ -121,8 +124,9 @@ export default function PatientPicker({ patients = [], value, onChange }) {
           flex-direction: column;
         }
         .selected-name {
-          font-weight: 500;
+          font-weight: 600;
           font-size: 0.9375rem;
+          color: var(--color-text-primary);
         }
         .selected-phone {
           font-size: 0.75rem;
@@ -199,4 +203,3 @@ export default function PatientPicker({ patients = [], value, onChange }) {
     </div>
   );
 }
-

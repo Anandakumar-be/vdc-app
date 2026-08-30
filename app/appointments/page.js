@@ -5,8 +5,10 @@ import PatientPicker from '../../components/PatientPicker';
 
 function formatTime12h(timeStr) {
   if (!timeStr) return '';
-  const [hour, min] = timeStr.split(':');
-  const h = parseInt(hour);
+  const parts = timeStr.split(':');
+  if (parts.length < 2) return timeStr;
+  const h = parseInt(parts[0]);
+  const min = parts[1].substring(0, 2);
   const ampm = h >= 12 ? 'PM' : 'AM';
   const h12 = h % 12 || 12;
   return `${h12}:${min} ${ampm}`;
@@ -47,23 +49,47 @@ export default function AppointmentsPage() {
   const [followups, setFollowups] = useState([]);
   const [selectedFollowup, setSelectedFollowup] = useState(null);
   const [view, setView] = useState('month');
-  const [currentDate, setCurrentDate] = useState(new Date(2026, 2, 18)); // March 18 2026
+  
+  const todayDate = new Date();
+  const [currentDate, setCurrentDate] = useState(todayDate);
+  const todayStr = todayDate.toISOString().split('T')[0];
+
   const [showModal, setShowModal] = useState(false);
   const [selectedAppt, setSelectedAppt] = useState(null);
-  const [newAppt, setNewAppt] = useState({ patientId: '', patientName: '', date: '', time: '', type: 'checkup', notes: '' });
+  const [isEditingAppt, setIsEditingAppt] = useState(false);
+  const [editApptForm, setEditApptForm] = useState({ date: '', time: '', duration: 30, type: 'checkup', notes: '', status: 'confirmed' });
+
+  const [newAppt, setNewAppt] = useState({ 
+    patientId: '', 
+    patientName: '', 
+    date: todayStr, 
+    time: '10:00', 
+    duration: 30,
+    type: 'checkup', 
+    notes: '' 
+  });
+  
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   useEffect(() => {
     fetchAppointments();
     fetchPatients();
     fetchFollowups();
+
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const pid = params.get('patientId');
       const pname = params.get('patientName');
       if (pid) {
-        setNewAppt(prev => ({ ...prev, patientId: pid, patientName: pname || '' }));
+        setNewAppt(prev => ({ 
+          ...prev, 
+          patientId: pid, 
+          patientName: pname ? decodeURIComponent(pname) : '',
+          date: todayStr,
+          time: '10:00'
+        }));
         setShowModal(true);
       }
     }
@@ -135,9 +161,9 @@ export default function AppointmentsPage() {
       
       if (res.ok) {
         const addedAppt = await res.json();
-        setAppointments([...appointments, addedAppt]);
+        setAppointments(prev => [addedAppt, ...prev]);
         setShowModal(false);
-        setNewAppt({ patientId: '', patientName: '', date: '', time: '', type: 'checkup', notes: '' });
+        setNewAppt({ patientId: '', patientName: '', date: todayStr, time: '10:00', duration: 30, type: 'checkup', notes: '' });
         
         // Find patient phone for reminder
         const patient = patients.find(p => p.id === addedAppt.patient_id);
@@ -145,13 +171,54 @@ export default function AppointmentsPage() {
            sendReminder(patient.phone, patient.name, addedAppt.time, addedAppt.date);
         }
       } else {
-        alert('Failed to create appointment');
+        const err = await res.json();
+        alert(err.error || 'Failed to create appointment');
       }
     } catch (error) {
       console.error(error);
       alert('Error saving appointment');
     } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  const openApptDetails = (appt) => {
+    setSelectedAppt(appt);
+    setIsEditingAppt(false);
+    setEditApptForm({
+      date: appt.date || todayStr,
+      time: appt.time || '10:00',
+      duration: appt.duration || 30,
+      type: appt.type || 'checkup',
+      notes: appt.notes || '',
+      status: appt.status || 'confirmed'
+    });
+  };
+
+  async function handleSaveEditAppointment() {
+    if (!selectedAppt) return;
+    setIsSavingEdit(true);
+    try {
+      const res = await fetch(`/api/appointments/${selectedAppt.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editApptForm)
+      });
+
+      if (res.ok) {
+        const updated = await res.json();
+        setAppointments(prev => prev.map(a => a.id === selectedAppt.id ? updated : a));
+        setSelectedAppt(updated);
+        setIsEditingAppt(false);
+      } else {
+        const err = await res.json();
+        alert(err.error || 'Failed to update appointment');
+      }
+    } catch (err) {
+      console.error('Error updating appointment:', err);
+      alert('Error saving appointment changes');
+    } finally {
+      setIsSavingEdit(false);
     }
   }
   
@@ -166,7 +233,7 @@ export default function AppointmentsPage() {
       
       if (res.ok) {
         const updated = await res.json();
-        setAppointments(appointments.map(a => a.id === id ? updated : a));
+        setAppointments(prev => prev.map(a => a.id === id ? updated : a));
         setSelectedAppt(updated);
       }
     } catch (error) {
@@ -177,15 +244,18 @@ export default function AppointmentsPage() {
   }
 
   async function deleteAppointment(id) {
-    if (!confirm('Are you sure you want to cancel this appointment?')) return;
+    if (!confirm('Are you sure you want to cancel and delete this appointment?')) return;
     try {
       const res = await fetch(`/api/appointments/${id}`, { method: 'DELETE' });
       if (res.ok) {
         setAppointments(prev => prev.filter(a => a.id !== id));
         setSelectedAppt(null);
+      } else {
+        alert('Failed to delete appointment');
       }
     } catch (error) {
       console.error('Error deleting appointment:', error);
+      alert('Error deleting appointment');
     }
   }
   
@@ -230,15 +300,8 @@ export default function AppointmentsPage() {
     }
   }
 
-  const patientSelectChange = (e) => {
-    const pId = e.target.value;
-    const p = patients.find(p => p.id === pId);
-    setNewAppt({ ...newAppt, patientId: pId, patientName: p ? p.name : '' });
-  };
-
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth();
-  const today = '2026-03-18';
 
   const monthCells = useMemo(() => getMonthData(year, month), [year, month]);
 
@@ -246,8 +309,9 @@ export default function AppointmentsPage() {
     const map = {};
     (Array.isArray(appointments) ? appointments : []).forEach(a => {
       if (a && a.date) {
-        if (!map[a.date]) map[a.date] = [];
-        map[a.date].push(a);
+        const dStr = a.date.split('T')[0];
+        if (!map[dStr]) map[dStr] = [];
+        map[dStr].push(a);
       }
     });
     return map;
@@ -257,8 +321,9 @@ export default function AppointmentsPage() {
     const map = {};
     (Array.isArray(followups) ? followups : []).forEach(f => {
       if (f && f.followup_date) {
-        if (!map[f.followup_date]) map[f.followup_date] = [];
-        map[f.followup_date].push(f);
+        const dStr = f.followup_date.split('T')[0];
+        if (!map[dStr]) map[dStr] = [];
+        map[dStr].push(f);
       }
     });
     return map;
@@ -285,34 +350,38 @@ export default function AppointmentsPage() {
     return days;
   }, [weekStart]);
 
-  const hours = Array.from({ length: 10 }, (_, i) => i + 8); // 8 AM to 5 PM
-
-  const typeEmoji = { checkup: '✅', cleaning: '✨', treatment: '🦷', surgery: '🔪', consultation: '💬' };
+  const hours = Array.from({ length: 12 }, (_, i) => i + 8); // 8 AM to 7 PM
 
   return (
     <div className="stagger">
-      <div className="flex-between" style={{ marginBottom: 'var(--space-lg)' }}>
+      <div className="flex-between" style={{ marginBottom: 'var(--space-lg)', flexWrap: 'wrap', gap: 'var(--space-md)' }}>
         <div>
           <h1 className="page-title">Appointments</h1>
-          <p className="page-subtitle">{MONTHS[month]} {year}</p>
+          <p className="page-subtitle">{MONTHS[month]} {year} • {appointments.length} Total Appointments</p>
         </div>
-        <div className="flex-gap">
+        <div className="flex-gap" style={{ flexWrap: 'wrap' }}>
           <div className="tabs">
             {['day', 'week', 'month'].map(v => (
               <button key={v} className={`tab ${view === v ? 'active' : ''}`} onClick={() => setView(v)} style={{ textTransform: 'capitalize' }}>{v}</button>
             ))}
           </div>
-          <button className="btn btn-primary" onClick={() => setShowModal(true)}>+ New</button>
+          <button className="btn btn-primary" onClick={() => setShowModal(true)}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            + New Appointment
+          </button>
         </div>
       </div>
 
-      {/* Navigation */}
-      <div className="flex-between" style={{ marginBottom: 'var(--space-md)' }}>
+      {/* Calendar Navigation Bar */}
+      <div className="flex-between" style={{ marginBottom: 'var(--space-md)', background: 'var(--color-bg-secondary)', padding: '10px 16px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)' }}>
         <button className="btn btn-secondary btn-sm" onClick={() => navigateMonth(-1)}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
           Previous
         </button>
-        <button className="btn btn-ghost btn-sm" onClick={() => setCurrentDate(new Date(2026, 2, 18))}>Today</button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <span style={{ fontWeight: 700, fontSize: '1rem' }}>{MONTHS[month]} {year}</span>
+          <button className="btn btn-ghost btn-sm" onClick={() => setCurrentDate(new Date())} style={{ color: 'var(--color-accent)' }}>Today</button>
+        </div>
         <button className="btn btn-secondary btn-sm" onClick={() => navigateMonth(1)}>
           Next
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
@@ -330,12 +399,17 @@ export default function AppointmentsPage() {
               const dateStr = cell.otherMonth ? '' : formatDateStr(year, month, cell.day);
               const cellAppts = dateStr ? (apptsByDate[dateStr] || []) : [];
               const cellFollowups = dateStr ? (followupsByDate[dateStr] || []) : [];
-              const isToday = dateStr === today;
+              const isToday = dateStr === todayStr;
               return (
                 <div key={i} className={`calendar-cell ${cell.otherMonth ? 'other-month' : ''} ${isToday ? 'today' : ''}`}>
                   <div className="calendar-cell-date">{cell.day}</div>
-                  {cellAppts.slice(0, 2).map(a => (
-                    <div key={a.id} className={`calendar-event ${a.type}`} onClick={() => setSelectedAppt(a)} title={`${formatTime12h(a.time)} - ${a.patient_name || a.patientName}`}>
+                  {cellAppts.slice(0, 3).map(a => (
+                    <div 
+                      key={a.id} 
+                      className={`calendar-event ${a.type || 'checkup'}`} 
+                      onClick={() => openApptDetails(a)} 
+                      title={`${formatTime12h(a.time)} - ${a.patient_name || a.patientName}`}
+                    >
                       {formatTime12h(a.time)} {(a.patient_name || a.patientName || '').split(' ')[0]}
                     </div>
                   ))}
@@ -368,9 +442,9 @@ export default function AppointmentsPage() {
                       🔁 {(f.patients?.name || '').split(' ')[0]}: {f.followup_type}
                     </div>
                   ))}
-                  {cellAppts.length + cellFollowups.length > 4 && (
+                  {cellAppts.length + cellFollowups.length > 5 && (
                     <div style={{ fontSize: '0.625rem', color: 'var(--color-text-tertiary)', paddingLeft: 6 }}>
-                      +{cellAppts.length + cellFollowups.length - 4} more
+                      +{cellAppts.length + cellFollowups.length - 5} more
                     </div>
                   )}
                 </div>
@@ -383,14 +457,14 @@ export default function AppointmentsPage() {
       {/* Week View */}
       {view === 'week' && (
         <div className="glass-card-flat" style={{ padding: 0, overflow: 'auto' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '60px repeat(7, 1fr)', minWidth: 700 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '70px repeat(7, 1fr)', minWidth: 720 }}>
             <div style={{ borderBottom: '1px solid var(--color-divider)', padding: 8 }} />
             {weekDays.map((d, i) => {
               const ds = formatDateStr(d.getFullYear(), d.getMonth(), d.getDate());
               return (
-                <div key={i} style={{ padding: '12px 8px', textAlign: 'center', borderBottom: '1px solid var(--color-divider)', borderLeft: '1px solid var(--color-divider)', background: ds === today ? 'var(--color-accent-light)' : '' }}>
+                <div key={i} style={{ padding: '12px 8px', textAlign: 'center', borderBottom: '1px solid var(--color-divider)', borderLeft: '1px solid var(--color-divider)', background: ds === todayStr ? 'var(--color-accent-light)' : '' }}>
                   <div style={{ fontSize: '0.6875rem', fontWeight: 600, textTransform: 'uppercase', color: 'var(--color-text-tertiary)' }}>{DAYS[i]}</div>
-                  <div style={{ fontSize: '1.25rem', fontWeight: 600, color: ds === today ? 'var(--color-accent)' : 'var(--color-text-primary)' }}>{d.getDate()}</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 600, color: ds === todayStr ? 'var(--color-accent)' : 'var(--color-text-primary)' }}>{d.getDate()}</div>
                 </div>
               );
             })}
@@ -399,11 +473,11 @@ export default function AppointmentsPage() {
                 <div style={{ padding: '8px 4px', fontSize: '0.6875rem', color: 'var(--color-text-tertiary)', textAlign: 'right', borderBottom: '1px solid var(--color-divider)' }}>{h > 12 ? h - 12 : h}{h >= 12 ? 'PM' : 'AM'}</div>
                 {weekDays.map((d, di) => {
                   const ds = formatDateStr(d.getFullYear(), d.getMonth(), d.getDate());
-                  const slotAppts = (apptsByDate[ds] || []).filter(a => parseInt(a.time.split(':')[0]) === h);
+                  const slotAppts = (apptsByDate[ds] || []).filter(a => a.time && parseInt(a.time.split(':')[0]) === h);
                   return (
                     <div key={di} style={{ padding: 4, minHeight: 48, borderBottom: '1px solid var(--color-divider)', borderLeft: '1px solid var(--color-divider)' }}>
                       {slotAppts.map(a => (
-                      <div key={a.id} className={`calendar-event ${a.type}`} style={{ padding: '4px 6px', cursor: 'pointer' }} onClick={() => setSelectedAppt(a)}>
+                      <div key={a.id} className={`calendar-event ${a.type || 'checkup'}`} style={{ padding: '4px 6px', cursor: 'pointer' }} onClick={() => openApptDetails(a)}>
                         {formatTime12h(a.time)} {(a.patient_name || a.patientName || '').split(' ')[0]}
                       </div>
                     ))}
@@ -419,25 +493,26 @@ export default function AppointmentsPage() {
       {/* Day View */}
       {view === 'day' && (
         <div className="glass-card-flat">
-          <div style={{ marginBottom: 'var(--space-md)', fontWeight: 600 }}>
+          <div style={{ marginBottom: 'var(--space-md)', fontWeight: 600, fontSize: '1.1rem' }}>
             {DAYS[currentDate.getDay()]}, {MONTHS[month]} {currentDate.getDate()}, {year}
           </div>
           {hours.map(h => {
-            const dayAppts = (apptsByDate[today] || []).filter(a => parseInt(a.time.split(':')[0]) === h);
+            const currentDayStr = formatDateStr(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate());
+            const dayAppts = (apptsByDate[currentDayStr] || []).filter(a => a.time && parseInt(a.time.split(':')[0]) === h);
             return (
               <div key={h} style={{ display: 'flex', gap: 'var(--space-md)', minHeight: 60, borderBottom: '1px solid var(--color-divider)', padding: '8px 0' }}>
-                <div style={{ width: 60, fontSize: '0.8125rem', color: 'var(--color-text-tertiary)', textAlign: 'right', paddingRight: 12, paddingTop: 4, flexShrink: 0 }}>
+                <div style={{ width: 70, fontSize: '0.8125rem', color: 'var(--color-text-tertiary)', textAlign: 'right', paddingRight: 12, paddingTop: 4, flexShrink: 0 }}>
                   {h > 12 ? h - 12 : h}:00 {h >= 12 ? 'PM' : 'AM'}
                 </div>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {dayAppts.map(a => (
                     <div key={a.id} style={{
                       padding: '10px 14px', borderRadius: 'var(--radius-md)', cursor: 'pointer',
                       background: `var(--color-${a.type === 'surgery' ? 'danger' : a.type === 'treatment' ? 'warning' : a.type === 'consultation' ? 'purple' : a.type === 'cleaning' ? 'success' : 'accent'}-light)`,
                       borderLeft: `3px solid var(--color-${a.type === 'surgery' ? 'danger' : a.type === 'treatment' ? 'warning' : a.type === 'consultation' ? 'purple' : a.type === 'cleaning' ? 'success' : 'accent'})`,
-                    }} onClick={() => setSelectedAppt(a)}>
-                      <div style={{ fontWeight: 500, fontSize: '0.9375rem' }}>{a.patient_name || a.patientName}</div>
-                      <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>{formatTime12h(a.time)} · {a.type} · {a.duration} min</div>
+                    }} onClick={() => openApptDetails(a)}>
+                      <div style={{ fontWeight: 600, fontSize: '0.9375rem' }}>{a.patient_name || a.patientName}</div>
+                      <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>{formatTime12h(a.time)} · {a.type} · {a.duration || 30} min</div>
                     </div>
                   ))}
                 </div>
@@ -447,64 +522,151 @@ export default function AppointmentsPage() {
         </div>
       )}
 
-      {/* Appointment Detail Modal */}
-       <Modal isOpen={!!selectedAppt} onClose={() => setSelectedAppt(null)} title="Appointment Details" footer={
-        <>
-          <button className="btn btn-danger btn-sm" onClick={() => deleteAppointment(selectedAppt.id)}>Cancel Appt</button>
-          <button className="btn btn-secondary btn-sm" onClick={() => setSelectedAppt(null)}>Close</button>
-        </>
+      {/* Appointment Detail & Edit Modal */}
+      <Modal isOpen={!!selectedAppt} onClose={() => { setSelectedAppt(null); setIsEditingAppt(false); }} title={isEditingAppt ? "Edit Appointment" : "Appointment Details"} footer={
+        isEditingAppt ? (
+          <>
+            <button className="btn btn-secondary btn-sm" onClick={() => setIsEditingAppt(false)} disabled={isSavingEdit}>Cancel</button>
+            <button className="btn btn-primary btn-sm" onClick={handleSaveEditAppointment} disabled={isSavingEdit}>
+              {isSavingEdit ? 'Saving Changes...' : 'Save Changes'}
+            </button>
+          </>
+        ) : (
+          <div className="flex-between" style={{ width: '100%' }}>
+            <button className="btn btn-danger btn-sm" onClick={() => deleteAppointment(selectedAppt?.id)}>
+              🗑️ Delete Appt
+            </button>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button className="btn btn-primary btn-sm" onClick={() => setIsEditingAppt(true)}>
+                ✏️ Edit Appt
+              </button>
+              <button className="btn btn-secondary btn-sm" onClick={() => setSelectedAppt(null)}>Close</button>
+            </div>
+          </div>
+        )
       }>
         {selectedAppt && (
-          <>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)', padding: 'var(--space-sm) 0' }}>
-              <div style={{ width: 48, height: 48, borderRadius: 'var(--radius-lg)', background: 'var(--color-accent-gradient)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 600, fontSize: '1.1rem' }}>
-                {(selectedAppt.patient_name || selectedAppt.patientName || 'U').substring(0, 2).toUpperCase()}
+          isEditingAppt ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div className="input-group">
+                <label>Patient</label>
+                <input type="text" className="input-field" value={selectedAppt.patient_name || selectedAppt.patientName || 'Patient'} disabled />
               </div>
-              <div>
-                <div style={{ fontWeight: 600, fontSize: '1.0625rem' }}>{selectedAppt.patient_name || selectedAppt.patientName}</div>
-                <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>{selectedAppt.type ? selectedAppt.type.charAt(0).toUpperCase() + selectedAppt.type.slice(1) : ''}</div>
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-md)', padding: 'var(--space-sm) 0' }}>
-              <div><div className="label">Date</div><div style={{ fontWeight: 500, marginTop: 4 }}>{selectedAppt.date}</div></div>
-              <div><div className="label">Time</div><div style={{ fontWeight: 500, marginTop: 4 }}>{formatTime12h(selectedAppt.time)}</div></div>
-              <div><div className="label">Duration</div><div style={{ fontWeight: 500, marginTop: 4 }}>{selectedAppt.duration} minutes</div></div>
-              <div>
-                <div className="label">Status</div>
-                <div style={{ marginTop: 4 }}>
-                  <span className={`badge ${['checkin', 'engaged', 'checkout', 'confirmed'].includes(selectedAppt.status) ? 'badge-confirmed' : 'badge-pending'}`} style={{ textTransform: 'capitalize' }}>
-                    {selectedAppt.status}
-                  </span>
+              <div className="grid-2">
+                <div className="input-group">
+                  <label>Date</label>
+                  <input 
+                    type="date" 
+                    className="input-field" 
+                    value={editApptForm.date} 
+                    onChange={e => setEditApptForm({...editApptForm, date: e.target.value})} 
+                  />
+                </div>
+                <div className="input-group">
+                  <label>Time</label>
+                  <input 
+                    type="time" 
+                    className="input-field" 
+                    value={editApptForm.time} 
+                    onChange={e => setEditApptForm({...editApptForm, time: e.target.value})} 
+                  />
                 </div>
               </div>
+              <div className="grid-2">
+                <div className="input-group">
+                  <label>Type</label>
+                  <select 
+                    className="input-field" 
+                    value={editApptForm.type} 
+                    onChange={e => setEditApptForm({...editApptForm, type: e.target.value})}
+                  >
+                    <option value="checkup">✅ Checkup</option>
+                    <option value="cleaning">✨ Cleaning</option>
+                    <option value="treatment">🦷 Treatment</option>
+                    <option value="surgery">🔪 Surgery</option>
+                    <option value="consultation">💬 Consultation</option>
+                  </select>
+                </div>
+                <div className="input-group">
+                  <label>Status</label>
+                  <select 
+                    className="input-field" 
+                    value={editApptForm.status} 
+                    onChange={e => setEditApptForm({...editApptForm, status: e.target.value})}
+                  >
+                    <option value="confirmed">Confirmed</option>
+                    <option value="checkin">Check In</option>
+                    <option value="engaged">Engaged</option>
+                    <option value="checkout">Check Out</option>
+                    <option value="cancelled">Cancelled</option>
+                  </select>
+                </div>
+              </div>
+              <div className="input-group">
+                <label>Notes</label>
+                <textarea 
+                  className="input-field" 
+                  rows={3} 
+                  placeholder="Notes..." 
+                  value={editApptForm.notes} 
+                  onChange={e => setEditApptForm({...editApptForm, notes: e.target.value})} 
+                />
+              </div>
             </div>
-            
-            <div style={{ display: 'flex', gap: '8px', marginTop: '16px' }}>
-                <button className={`btn btn-sm ${selectedAppt.status === 'checkin' ? 'btn-primary' : 'btn-secondary'}`} 
-                        onClick={() => updateStatus(selectedAppt.id, 'checkin')} disabled={isUpdatingStatus}>Check In</button>
-                <button className={`btn btn-sm ${selectedAppt.status === 'engaged' ? 'btn-primary' : 'btn-secondary'}`} 
-                        onClick={() => updateStatus(selectedAppt.id, 'engaged')} disabled={isUpdatingStatus}>Engaged</button>
-                <button className={`btn btn-sm ${selectedAppt.status === 'checkout' ? 'btn-primary' : 'btn-secondary'}`} 
-                        onClick={() => updateStatus(selectedAppt.id, 'checkout')} disabled={isUpdatingStatus}>Check Out</button>
-            </div>
+          ) : (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)', padding: 'var(--space-sm) 0' }}>
+                <div style={{ width: 48, height: 48, borderRadius: 'var(--radius-lg)', background: 'var(--color-accent-gradient)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 600, fontSize: '1.1rem' }}>
+                  {(selectedAppt.patient_name || selectedAppt.patientName || 'U').substring(0, 2).toUpperCase()}
+                </div>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '1.0625rem' }}>{selectedAppt.patient_name || selectedAppt.patientName}</div>
+                  <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', textTransform: 'capitalize' }}>
+                    {selectedAppt.type}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-md)', padding: 'var(--space-sm) 0' }}>
+                <div><div className="label">Date</div><div style={{ fontWeight: 500, marginTop: 4 }}>{selectedAppt.date}</div></div>
+                <div><div className="label">Time</div><div style={{ fontWeight: 500, marginTop: 4 }}>{formatTime12h(selectedAppt.time)}</div></div>
+                <div><div className="label">Duration</div><div style={{ fontWeight: 500, marginTop: 4 }}>{selectedAppt.duration || 30} minutes</div></div>
+                <div>
+                  <div className="label">Status</div>
+                  <div style={{ marginTop: 4 }}>
+                    <span className={`badge ${['checkin', 'engaged', 'checkout', 'confirmed'].includes(selectedAppt.status) ? 'badge-confirmed' : 'badge-pending'}`} style={{ textTransform: 'capitalize' }}>
+                      {selectedAppt.status}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              
+              <div style={{ display: 'flex', gap: '8px', marginTop: '16px', flexWrap: 'wrap' }}>
+                  <button className={`btn btn-sm ${selectedAppt.status === 'checkin' ? 'btn-primary' : 'btn-secondary'}`} 
+                          onClick={() => updateStatus(selectedAppt.id, 'checkin')} disabled={isUpdatingStatus}>Check In</button>
+                  <button className={`btn btn-sm ${selectedAppt.status === 'engaged' ? 'btn-primary' : 'btn-secondary'}`} 
+                          onClick={() => updateStatus(selectedAppt.id, 'engaged')} disabled={isUpdatingStatus}>Engaged</button>
+                  <button className={`btn btn-sm ${selectedAppt.status === 'checkout' ? 'btn-primary' : 'btn-secondary'}`} 
+                          onClick={() => updateStatus(selectedAppt.id, 'checkout')} disabled={isUpdatingStatus}>Check Out</button>
+              </div>
 
-            {selectedAppt.notes && (
-              <div style={{ marginTop: '16px' }}><div className="label">Notes</div><div style={{ marginTop: 4, fontSize: '0.9375rem', color: 'var(--color-text-secondary)' }}>{selectedAppt.notes}</div></div>
-            )}
-            
-            <div style={{ marginTop: '16px', borderTop: '1px solid var(--color-divider)', paddingTop: '16px' }}>
-                <button className="btn btn-secondary btn-sm" onClick={() => {
-                   const p = patients.find(p => p.id === selectedAppt.patient_id);
-                   if (p && p.phone) {
-                     sendReminder(p.phone, p.name, selectedAppt.time, selectedAppt.date, true);
-                   } else {
-                     alert('Patient phone number not found.');
-                   }
-                }}>
-                  💬 Send Reminder Now
-                </button>
-            </div>
-          </>
+              {selectedAppt.notes && (
+                <div style={{ marginTop: '16px' }}><div className="label">Notes</div><div style={{ marginTop: 4, fontSize: '0.9375rem', color: 'var(--color-text-secondary)' }}>{selectedAppt.notes}</div></div>
+              )}
+              
+              <div style={{ marginTop: '16px', borderTop: '1px solid var(--color-divider)', paddingTop: '16px' }}>
+                  <button className="btn btn-secondary btn-sm" onClick={() => {
+                     const p = patients.find(p => p.id === selectedAppt.patient_id);
+                     if (p && p.phone) {
+                       sendReminder(p.phone, p.name, selectedAppt.time, selectedAppt.date, true);
+                     } else {
+                       alert('Patient phone number not found.');
+                     }
+                  }}>
+                    💬 Send WhatsApp Reminder
+                  </button>
+              </div>
+            </>
+          )
         )}
       </Modal>
 
@@ -579,36 +741,45 @@ export default function AppointmentsPage() {
       <Modal isOpen={showModal} onClose={() => setShowModal(false)} title="New Appointment" footer={
         <>
           <button className="btn btn-secondary" onClick={() => setShowModal(false)} disabled={isSubmitting}>Cancel</button>
-          <button className="btn btn-primary" onClick={handleAddAppointment} disabled={isSubmitting}>{isSubmitting ? 'Creating...' : 'Create'}</button>
+          <button className="btn btn-primary" onClick={handleAddAppointment} disabled={isSubmitting}>
+            {isSubmitting ? 'Creating...' : 'Create Appointment'}
+          </button>
         </>
       }>
         <div className="input-group">
-          <label>Patient</label>
+          <label>Patient *</label>
           <PatientPicker 
             patients={patients} 
             value={newAppt.patientId} 
+            selectedName={newAppt.patientName}
             onChange={(id, name) => setNewAppt({ ...newAppt, patientId: id, patientName: name })} 
           />
         </div>
         <div className="grid-2">
           <div className="input-group">
-            <label>Date</label>
+            <label>Date *</label>
             <input type="date" className="input-field theme-input" value={newAppt.date} onChange={e => setNewAppt({...newAppt, date: e.target.value})} />
           </div>
           <div className="input-group">
-            <label>Time</label>
+            <label>Time *</label>
             <input type="time" className="input-field theme-input" value={newAppt.time} onChange={e => setNewAppt({...newAppt, time: e.target.value})} />
           </div>
         </div>
-        <div className="input-group">
-          <label>Type</label>
-          <select className="input-field" value={newAppt.type} onChange={e => setNewAppt({...newAppt, type: e.target.value})}>
-            <option value="checkup">✅ Checkup</option>
-            <option value="cleaning">✨ Cleaning</option>
-            <option value="treatment">🦷 Treatment</option>
-            <option value="surgery">🔪 Surgery</option>
-            <option value="consultation">💬 Consultation</option>
-          </select>
+        <div className="grid-2">
+          <div className="input-group">
+            <label>Type</label>
+            <select className="input-field" value={newAppt.type} onChange={e => setNewAppt({...newAppt, type: e.target.value})}>
+              <option value="checkup">✅ Checkup</option>
+              <option value="cleaning">✨ Cleaning</option>
+              <option value="treatment">🦷 Treatment</option>
+              <option value="surgery">🔪 Surgery</option>
+              <option value="consultation">💬 Consultation</option>
+            </select>
+          </div>
+          <div className="input-group">
+            <label>Duration (min)</label>
+            <input type="number" className="input-field" value={newAppt.duration || 30} onChange={e => setNewAppt({...newAppt, duration: e.target.value})} />
+          </div>
         </div>
         <div className="input-group">
           <label>Notes</label>
