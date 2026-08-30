@@ -18,7 +18,7 @@ export async function GET(request) {
       supabase
         .from('patients')
         .select('id', { count: 'exact', head: true })
-        .eq('is_deleted', 0),
+        .or('is_deleted.eq.0,is_deleted.is.null,is_deleted.eq.false'),
 
       // 2. Today's appointments with status counts
       supabase

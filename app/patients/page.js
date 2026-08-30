@@ -109,7 +109,8 @@ export default function PatientsPage() {
   const filtered = patients.filter(p =>
     (p.name || '').toLowerCase().includes(search.toLowerCase()) ||
     (p.email || '').toLowerCase().includes(search.toLowerCase()) ||
-    (p.phone || '').includes(search)
+    (p.phone || '').includes(search) ||
+    (p.id || '').toLowerCase().includes(search.toLowerCase())
   );
 
   const colors = [

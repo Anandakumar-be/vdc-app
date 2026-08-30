@@ -9,16 +9,25 @@ export async function GET(request) {
 
     const supabase = getDB()
 
-    const { data, error } = await supabase
+    let query = supabase
       .from('patients')
       .select('id, name, phone, email, age, address, medical_history, is_deleted, created_at, updated_at')
-      .eq('is_deleted', showBin ? 1 : 0)
+
+    if (showBin) {
+      query = query.or('is_deleted.eq.1,is_deleted.eq.true')
+    } else {
+      query = query.or('is_deleted.eq.0,is_deleted.is.null,is_deleted.eq.false')
+    }
+
+    const { data, error } = await query
       .order('created_at', { ascending: false })
+      .range(0, 10000)
 
     if (error) throw error
 
-    return NextResponse.json(data)
+    return NextResponse.json(data || [])
   } catch (error) {
+    console.error('[Patients:GET] Error:', error)
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 }

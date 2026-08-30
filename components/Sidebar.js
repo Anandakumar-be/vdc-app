@@ -1,8 +1,9 @@
 'use client';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-const navigationItems = [
+const allNavItems = [
   { label: 'Dashboard', href: '/', icon: '📊' },
   { label: 'Revenue', href: '/dashboard/revenue', icon: '💰' },
   { label: 'Patients', href: '/patients', icon: '👤' },
@@ -19,28 +20,63 @@ const navigationItems = [
 
 export default function Sidebar({ isOpen, onClose }) {
   const pathname = usePathname();
+  const [userRole, setUserRole] = useState(null);
+
+  useEffect(() => {
+    const savedUser = localStorage.getItem('user');
+    if (savedUser) {
+      try {
+        const parsed = JSON.parse(savedUser);
+        if (parsed && parsed.role) {
+          setUserRole(parsed.role);
+        }
+      } catch (e) {
+        /* ignore corrupted user state */
+      }
+    }
+  }, []);
+
+  const role = userRole ? String(userRole).toLowerCase().trim() : null;
+
+  // Filter items based on user role restrictions
+  const navItems = allNavItems.filter((item) => {
+    if (!role || role === 'admin' || role === 'super_admin' || role === 'doctor' || role === 'staff') {
+      return true;
+    }
+
+    if (role === 'receptionist') {
+      return ['Dashboard', 'Patients', 'Appointments', 'Follow-Ups & Insights', 'Notifications'].includes(item.label);
+    }
+    if (role === 'dentist') {
+      return ['Dashboard', 'Patients', 'Appointments', 'Follow-Ups & Insights', 'Expenses', 'Notifications'].includes(item.label);
+    }
+    if (role === 'accountant') {
+      return ['Dashboard', 'Revenue', 'Patients', 'Outstanding Dues', 'Expenses', 'Notifications'].includes(item.label);
+    }
+    if (role === 'assistant') {
+      return ['Dashboard', 'Patients', 'Appointments', 'Notifications'].includes(item.label);
+    }
+
+    // Default fallback so sidebar menu items never get hidden completely
+    return true;
+  });
 
   return (
     <>
       {isOpen && <div className="sidebar-backdrop" onClick={onClose} />}
       <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
-        {/* Logo / Branding */}
-        <Link href="/" className="sidebar-logo" style={{ textDecoration: 'none', padding: '16px 12px', display: 'flex', alignItems: 'center', gap: '12px', marginBottom: 'var(--space-md)' }}>
+        {/* Real VDC Logo & Branding */}
+        <Link href="/" className="sidebar-logo" style={{ textDecoration: 'none', padding: '16px 8px', display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: 'var(--space-md)' }}>
           <img 
             src="/assets/logo.png" 
             alt="Victoria Dental Care" 
-            style={{ height: '48px', width: 'auto', maxWidth: '100%', objectFit: 'contain' }} 
-            onError={(e) => { e.currentTarget.style.display = 'none'; }}
+            style={{ height: '65px', width: 'auto', maxWidth: '100%', objectFit: 'contain' }} 
           />
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <span className="sidebar-logo-text" style={{ fontWeight: '700', fontSize: '1rem', color: 'var(--color-text-primary)', letterSpacing: '-0.02em' }}>Victoria Dental</span>
-            <span className="sidebar-logo-sub" style={{ fontSize: '0.7rem', color: 'var(--color-accent)', fontWeight: '600' }}>Care & Management</span>
-          </div>
         </Link>
 
         <div className="sidebar-section-label">Menu</div>
         <nav className="sidebar-nav">
-          {navigationItems.map((item) => {
+          {navItems.map((item) => {
             const isActive = pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href));
             return (
               <Link
