@@ -4,6 +4,19 @@ import Link from 'next/link';
 import Modal from '../../components/Modal';
 import MedicalHistoryForm, { parseMedicalHistory } from '../../components/MedicalHistoryForm';
 
+function calculateAge(dobString) {
+  if (!dobString) return '';
+  const birthDate = new Date(dobString);
+  if (isNaN(birthDate.getTime())) return '';
+  const today = new Date();
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const m = today.getMonth() - birthDate.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
+    age--;
+  }
+  return age >= 0 ? age : '';
+}
+
 export default function PatientsPage() {
   const [patients, setPatients] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -12,7 +25,16 @@ export default function PatientsPage() {
   const pageSize = 24;
 
   const [showModal, setShowModal] = useState(false);
-  const [newPatient, setNewPatient] = useState({ name: '', phone: '', email: '', age: '', address: '', medicalHistory: '' });
+  const [newPatient, setNewPatient] = useState({ 
+    name: '', 
+    gender: '', 
+    dob: '', 
+    age: '', 
+    phone: '', 
+    email: '', 
+    address: '', 
+    medicalHistory: '' 
+  });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [patientToDelete, setPatientToDelete] = useState(null);
@@ -86,11 +108,36 @@ export default function PatientsPage() {
     setShowDeleteModal(true);
   }
 
+  const handleDobChange = (e) => {
+    const dobVal = e.target.value;
+    const calcAge = calculateAge(dobVal);
+    setNewPatient({
+      ...newPatient,
+      dob: dobVal,
+      age: calcAge !== '' ? String(calcAge) : ''
+    });
+  };
+
   async function handleAddPatient() {
     if (!newPatient.name.trim()) {
-      alert('Please enter patient name.');
+      alert('Please enter patient full name.');
       return;
     }
+    if (!newPatient.gender) {
+      alert('Please select a gender.');
+      return;
+    }
+    if (!newPatient.dob) {
+      alert('Please select date of birth.');
+      return;
+    }
+
+    const birthDate = new Date(newPatient.dob);
+    if (isNaN(birthDate.getTime()) || birthDate > new Date()) {
+      alert('Date of birth cannot be in the future or invalid.');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       const res = await fetch('/api/patients', {
@@ -102,9 +149,19 @@ export default function PatientsPage() {
         const addedPatient = await res.json();
         setPatients([addedPatient, ...patients]);
         setShowModal(false);
-        setNewPatient({ name: '', phone: '', email: '', age: '', address: '', medicalHistory: '' });
+        setNewPatient({ 
+          name: '', 
+          gender: '', 
+          dob: '', 
+          age: '', 
+          phone: '', 
+          email: '', 
+          address: '', 
+          medicalHistory: '' 
+        });
       } else {
-        alert('Failed to add patient');
+        const err = await res.json();
+        alert(err.error || 'Failed to add patient');
       }
     } catch (error) {
       console.error(error);
@@ -121,7 +178,8 @@ export default function PatientsPage() {
       (p.name || '').toLowerCase().includes(q) ||
       (p.email || '').toLowerCase().includes(q) ||
       String(p.phone || '').includes(q) ||
-      String(p.id || '').toLowerCase().includes(q)
+      String(p.id || '').toLowerCase().includes(q) ||
+      (p.gender || '').toLowerCase().includes(q)
     );
   }, [patients, search]);
 
@@ -183,7 +241,7 @@ export default function PatientsPage() {
         <input
           type="text"
           className="input-field input-search"
-          placeholder="Search by name, email, phone, or ID..."
+          placeholder="Search by name, email, phone, ID, or gender..."
           value={search}
           onChange={e => setSearch(e.target.value)}
           style={{ maxWidth: 480, flex: 1 }}
@@ -221,7 +279,9 @@ export default function PatientsPage() {
                         }}>{patient.name ? patient.name.substring(0, 2).toUpperCase() : 'UI'}</div>
                         <div>
                           <div style={{ fontWeight: 600, fontSize: '1rem' }}>{patient.name}</div>
-                          <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>Age: {patient.age || 'N/A'}</div>
+                          <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
+                            Age: {patient.age ?? 'N/A'}{patient.gender ? ` • ${patient.gender}` : ''}
+                          </div>
                         </div>
                       </Link>
                       <div style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}>
@@ -330,37 +390,103 @@ export default function PatientsPage() {
         </>
       )}
 
-      {/* Add Patient Modal */}
+      {/* Add Patient Modal with Gender and DOB Layout */}
       <Modal isOpen={showModal} onClose={() => setShowModal(false)} title="Add New Patient" footer={
         <>
           <button className="btn btn-secondary" onClick={() => setShowModal(false)} disabled={isSubmitting}>Cancel</button>
           <button className="btn btn-primary" onClick={handleAddPatient} disabled={isSubmitting}>{isSubmitting ? 'Saving...' : 'Add Patient'}</button>
         </>
       }>
+        {/* Row 1: Full Name * & Gender * */}
         <div className="grid-2">
           <div className="input-group">
             <label>Full Name *</label>
-            <input type="text" className="input-field" placeholder="John Doe" value={newPatient.name} onChange={e => setNewPatient({...newPatient, name: e.target.value})} />
+            <input 
+              type="text" 
+              className="input-field" 
+              placeholder="John Doe" 
+              value={newPatient.name} 
+              onChange={e => setNewPatient({...newPatient, name: e.target.value})} 
+            />
+          </div>
+          <div className="input-group">
+            <label>Gender *</label>
+            <select 
+              className="input-field" 
+              value={newPatient.gender} 
+              onChange={e => setNewPatient({...newPatient, gender: e.target.value})}
+            >
+              <option value="">Select Gender</option>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+              <option value="Other">Other</option>
+              <option value="Prefer not to say">Prefer not to say</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Row 2: Date of Birth * & Age (Auto-calculated) */}
+        <div className="grid-2">
+          <div className="input-group">
+            <label>Date of Birth *</label>
+            <input 
+              type="date" 
+              className="input-field theme-input" 
+              max={new Date().toISOString().split('T')[0]}
+              value={newPatient.dob} 
+              onChange={handleDobChange} 
+            />
           </div>
           <div className="input-group">
             <label>Age</label>
-            <input type="number" className="input-field" placeholder="35" value={newPatient.age} onChange={e => setNewPatient({...newPatient, age: e.target.value})} />
+            <input 
+              type="text" 
+              className="input-field" 
+              placeholder="Auto-calculated" 
+              value={newPatient.age ? `${newPatient.age} years` : ''} 
+              readOnly 
+              style={{ background: 'var(--color-bg-secondary)', cursor: 'not-allowed', color: 'var(--color-text-primary)' }}
+            />
           </div>
         </div>
+
+        {/* Row 3: Phone Number & Email Address */}
         <div className="grid-2">
           <div className="input-group">
             <label>Phone Number</label>
-            <input type="tel" className="input-field" placeholder="+1 (555) 000-0000" value={newPatient.phone} onChange={e => setNewPatient({...newPatient, phone: e.target.value})} />
+            <input 
+              type="tel" 
+              className="input-field" 
+              placeholder="+91 98765 43210" 
+              value={newPatient.phone} 
+              onChange={e => setNewPatient({...newPatient, phone: e.target.value})} 
+            />
           </div>
           <div className="input-group">
             <label>Email Address</label>
-            <input type="email" className="input-field" placeholder="john@email.com" value={newPatient.email} onChange={e => setNewPatient({...newPatient, email: e.target.value})} />
+            <input 
+              type="email" 
+              className="input-field" 
+              placeholder="john@email.com" 
+              value={newPatient.email} 
+              onChange={e => setNewPatient({...newPatient, email: e.target.value})} 
+            />
           </div>
         </div>
+
+        {/* Row 4: Address (Full Width) */}
         <div className="input-group">
           <label>Address</label>
-          <textarea className="input-field" placeholder="Full address..." rows={2} value={newPatient.address} onChange={e => setNewPatient({...newPatient, address: e.target.value})} />
+          <textarea 
+            className="input-field" 
+            placeholder="Full address..." 
+            rows={2} 
+            value={newPatient.address} 
+            onChange={e => setNewPatient({...newPatient, address: e.target.value})} 
+          />
         </div>
+
+        {/* Medical History */}
         <div className="input-group">
           <label>Medical History & Conditions</label>
           <MedicalHistoryForm 
@@ -368,6 +494,14 @@ export default function PatientsPage() {
             onChange={val => setNewPatient({...newPatient, medicalHistory: val})} 
           />
         </div>
+        <style jsx>{`
+          .theme-input {
+            color-scheme: light dark;
+          }
+          :global([data-theme="dark"]) .theme-input {
+            color-scheme: dark;
+          }
+        `}</style>
       </Modal>
 
       {/* Delete Confirmation Modal */}

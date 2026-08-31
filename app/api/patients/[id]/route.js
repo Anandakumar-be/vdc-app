@@ -1,6 +1,19 @@
 import { getDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 
+function calculateAge(dobString) {
+  if (!dobString) return null;
+  const birthDate = new Date(dobString);
+  if (isNaN(birthDate.getTime())) return null;
+  const today = new Date();
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const m = today.getMonth() - birthDate.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
+    age--;
+  }
+  return age >= 0 ? age : null;
+}
+
 export async function GET(request, { params }) {
   try {
     const { id } = await params;
@@ -57,11 +70,14 @@ export async function PUT(request, { params }) {
     const supabase = getDB();
     const body = await request.json();
 
+    const calculatedAge = body.dob ? calculateAge(body.dob) : (body.age ? parseInt(body.age, 10) : null);
+
     const updatePayload = {
       name: body.name,
       phone: body.phone || '',
       email: body.email || '',
-      age: body.age ? parseInt(body.age) : null,
+      age: calculatedAge,
+      gender: body.gender || null,
       address: body.address || '',
       medical_history: body.medicalHistory || ''
     };
@@ -76,6 +92,7 @@ export async function PUT(request, { params }) {
     
     const patient = {
       ...data[0],
+      dob: body.dob || '',
       medicalHistory: data[0].medical_history
     };
     
@@ -93,7 +110,7 @@ export async function DELETE(request, { params }) {
     const supabase = getDB();
     
     if (permanent) {
-      // Manual cascading delete (since ON DELETE CASCADE might not be in the remote schema)
+      // Manual cascading delete
       await supabase.from('appointments').delete().eq('patient_id', id);
       await supabase.from('treatments').delete().eq('patient_id', id);
       await supabase.from('prescriptions').delete().eq('patient_id', id);

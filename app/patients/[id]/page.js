@@ -5,6 +5,19 @@ import { getStatusBadge } from '../../../lib/data';
 import Modal from '../../../components/Modal';
 import MedicalHistoryForm, { parseMedicalHistory } from '../../../components/MedicalHistoryForm';
 
+function calculateAge(dobString) {
+  if (!dobString) return '';
+  const birthDate = new Date(dobString);
+  if (isNaN(birthDate.getTime())) return '';
+  const today = new Date();
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const m = today.getMonth() - birthDate.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
+    age--;
+  }
+  return age >= 0 ? age : '';
+}
+
 export default function PatientProfile({ params }) {
   const { id } = use(params);
   const [data, setData] = useState(null);
@@ -12,7 +25,7 @@ export default function PatientProfile({ params }) {
   const [user, setUser] = useState(null);
   
   const [showEditModal, setShowEditModal] = useState(false);
-  const [editFormData, setEditFormData] = useState({ name: '', phone: '', email: '', age: '', address: '', medicalHistory: '' });
+  const [editFormData, setEditFormData] = useState({ name: '', gender: '', dob: '', age: '', phone: '', email: '', address: '', medicalHistory: '' });
   const [isSaving, setIsSaving] = useState(false);
 
   const [showRxModal, setShowRxModal] = useState(false);
@@ -132,9 +145,11 @@ export default function PatientProfile({ params }) {
         if (!d.error) {
           setEditFormData({
             name: d.name || '',
+            gender: d.gender || '',
+            dob: d.date_of_birth || d.dob || '',
+            age: d.age != null ? String(d.age) : '',
             phone: d.phone || '',
             email: d.email || '',
-            age: d.age || '',
             address: d.address || '',
             medicalHistory: d.medicalHistory || ''
           });
@@ -307,6 +322,17 @@ export default function PatientProfile({ params }) {
   }, [records.photos]);
 
   async function handleSaveProfile() {
+    if (!editFormData.name.trim()) {
+      alert('Please enter patient full name.');
+      return;
+    }
+    if (editFormData.dob) {
+      const birthDate = new Date(editFormData.dob);
+      if (isNaN(birthDate.getTime()) || birthDate > new Date()) {
+        alert('Date of birth cannot be in the future or invalid.');
+        return;
+      }
+    }
     setIsSaving(true);
     try {
       const res = await fetch(`/api/patients/${id}`, {
@@ -320,7 +346,8 @@ export default function PatientProfile({ params }) {
         setMedicalNotesText(updated.medicalHistory || '');
         setShowEditModal(false);
       } else {
-        alert('Failed to update profile');
+        const err = await res.json();
+        alert(err.error || 'Failed to update profile');
       }
     } catch (e) {
       console.error(e);
@@ -991,7 +1018,8 @@ export default function PatientProfile({ params }) {
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
                 {patient.email}
               </span>
-              <span className="profile-contact-item">🎂 Age {patient.age}</span>
+              <span className="profile-contact-item">🎂 Age {patient.age != null ? patient.age : 'N/A'}</span>
+              {patient.gender && <span className="profile-contact-item">👤 {patient.gender}</span>}
               {patient.address && <span className="profile-contact-item">📍 {patient.address}</span>}
             </div>
           </div>
@@ -1999,28 +2027,104 @@ export default function PatientProfile({ params }) {
           <button className="btn btn-primary" onClick={handleSaveProfile} disabled={isSaving}>{isSaving ? 'Saving...' : 'Save Changes'}</button>
         </>
       }>
+        {/* Row 1: Full Name * & Gender * */}
         <div className="grid-2">
           <div className="input-group">
-            <label>Full Name</label>
-            <input type="text" className="input-field" placeholder="John Doe" value={editFormData.name} onChange={e => setEditFormData({...editFormData, name: e.target.value})} />
+            <label>Full Name *</label>
+            <input 
+              type="text" 
+              className="input-field" 
+              placeholder="John Doe" 
+              value={editFormData.name} 
+              onChange={e => setEditFormData({...editFormData, name: e.target.value})} 
+            />
+          </div>
+          <div className="input-group">
+            <label>Gender *</label>
+            <select 
+              className="input-field" 
+              value={editFormData.gender} 
+              onChange={e => setEditFormData({...editFormData, gender: e.target.value})}
+            >
+              <option value="">Select Gender</option>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+              <option value="Other">Other</option>
+              <option value="Prefer not to say">Prefer not to say</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Row 2: Date of Birth * & Age (Auto-calculated) */}
+        <div className="grid-2">
+          <div className="input-group">
+            <label>Date of Birth</label>
+            <input 
+              type="date" 
+              className="input-field theme-input" 
+              max={new Date().toISOString().split('T')[0]}
+              value={editFormData.dob} 
+              onChange={e => {
+                const dobVal = e.target.value;
+                const calcAge = calculateAge(dobVal);
+                setEditFormData({
+                  ...editFormData,
+                  dob: dobVal,
+                  age: calcAge !== '' ? String(calcAge) : editFormData.age
+                });
+              }} 
+            />
           </div>
           <div className="input-group">
             <label>Age</label>
-            <input type="number" className="input-field" placeholder="35" value={editFormData.age} onChange={e => setEditFormData({...editFormData, age: e.target.value})} />
+            <input 
+              type="text" 
+              className="input-field" 
+              placeholder="Auto-calculated from DOB" 
+              value={editFormData.age ? `${editFormData.age} years` : ''} 
+              readOnly 
+              style={{ background: 'var(--color-bg-secondary)', cursor: 'not-allowed', color: 'var(--color-text-primary)' }}
+            />
           </div>
         </div>
-        <div className="input-group">
-          <label>Phone Number</label>
-          <input type="tel" className="input-field" placeholder="+1 (555) 000-0000" value={editFormData.phone} onChange={e => setEditFormData({...editFormData, phone: e.target.value})} />
+
+        {/* Row 3: Phone Number & Email Address */}
+        <div className="grid-2">
+          <div className="input-group">
+            <label>Phone Number</label>
+            <input 
+              type="tel" 
+              className="input-field" 
+              placeholder="+91 98765 43210" 
+              value={editFormData.phone} 
+              onChange={e => setEditFormData({...editFormData, phone: e.target.value})} 
+            />
+          </div>
+          <div className="input-group">
+            <label>Email Address</label>
+            <input 
+              type="email" 
+              className="input-field" 
+              placeholder="john@email.com" 
+              value={editFormData.email} 
+              onChange={e => setEditFormData({...editFormData, email: e.target.value})} 
+            />
+          </div>
         </div>
-        <div className="input-group">
-          <label>Email Address</label>
-          <input type="email" className="input-field" placeholder="john@email.com" value={editFormData.email} onChange={e => setEditFormData({...editFormData, email: e.target.value})} />
-        </div>
+
+        {/* Row 4: Address (Full Width) */}
         <div className="input-group">
           <label>Address</label>
-          <textarea className="input-field" placeholder="Full address..." rows={2} value={editFormData.address} onChange={e => setEditFormData({...editFormData, address: e.target.value})} />
+          <textarea 
+            className="input-field" 
+            placeholder="Full address..." 
+            rows={2} 
+            value={editFormData.address} 
+            onChange={e => setEditFormData({...editFormData, address: e.target.value})} 
+          />
         </div>
+
+        {/* Medical History */}
         <div className="input-group">
           <label>Medical History & Conditions</label>
           <MedicalHistoryForm 
