@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { generateInvoicePDF } from '@/lib/pdf';
 import { sendWhatsAppReminder } from '@/lib/whatsapp';
 import { requireModulePermission } from '@/lib/api-auth';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 /**
  * Helper to upload PDF to Supabase Storage.
@@ -200,6 +201,7 @@ export async function POST(request, { params }) {
     }
 
     console.log('[Prescription:Create] Complete. Prescription ID:', newRx.id);
+    invalidateClinicCache();
     return NextResponse.json(newRx, { status: 201 });
 
   } catch (error) {

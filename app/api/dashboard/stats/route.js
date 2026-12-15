@@ -1,11 +1,18 @@
 import { NextResponse } from 'next/server'
 import { getServerDB } from '@/lib/db'
 import { requireAuth } from '@/lib/api-auth'
+import { getCachedValue, getUserCacheKey, setCachedValue } from '@/lib/server-cache'
 
 export async function GET(request) {
   try {
     const { user, errorResponse } = requireAuth(request)
     if (errorResponse) return errorResponse
+
+    const cacheKey = getUserCacheKey(user, 'dashboard_stats')
+    const cached = getCachedValue(cacheKey)
+    if (cached) {
+      return NextResponse.json(cached, { headers: { 'Cache-Control': 'private, no-store' } })
+    }
 
     const supabase = getServerDB()
 
@@ -164,14 +171,17 @@ export async function GET(request) {
       }
     }
 
-    return NextResponse.json({
+    const payload = {
       totalPatients,
       revenue: todayRevenue,
       revenueDetails,
       statusCounts,
       activityFeed,
       isAdmin
-    })
+    }
+    setCachedValue(cacheKey, payload, 15000)
+
+    return NextResponse.json(payload, { headers: { 'Cache-Control': 'private, no-store' } })
 
   } catch (error) {
     console.error('Dashboard Stats Error:', error)

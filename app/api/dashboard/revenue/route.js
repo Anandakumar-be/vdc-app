@@ -1,11 +1,18 @@
 import { NextResponse } from 'next/server';
 import { getServerDB } from '@/lib/db';
 import { requireRoles } from '@/lib/api-auth';
+import { getCachedValue, getUserCacheKey, setCachedValue } from '@/lib/server-cache';
 
 export async function GET(request) {
   try {
-    const { errorResponse } = requireRoles(request, ['admin', 'super_admin', 'accountant']);
+    const { user, errorResponse } = requireRoles(request, ['admin', 'super_admin', 'accountant']);
     if (errorResponse) return errorResponse;
+
+    const cacheKey = getUserCacheKey(user, 'dashboard_revenue');
+    const cached = getCachedValue(cacheKey);
+    if (cached) {
+      return NextResponse.json(cached, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
 
     const supabase = getServerDB();
 
@@ -154,7 +161,7 @@ export async function GET(request) {
       }));
     }
 
-    return NextResponse.json({
+    const payload = {
       // Legacy compatibility keys
       todayRevenue: todayCollected,
       monthlyRevenue: monthlyCollected,
@@ -178,7 +185,10 @@ export async function GET(request) {
       recentPayments,
       dentistStats,
       procedureStats,
-    });
+    };
+    setCachedValue(cacheKey, payload, 15000);
+
+    return NextResponse.json(payload, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     console.error('Revenue API error:', error);
     return NextResponse.json(

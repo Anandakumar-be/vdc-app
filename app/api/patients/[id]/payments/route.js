@@ -2,6 +2,7 @@ import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { requireModulePermission } from '@/lib/api-auth';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 export async function GET(request, { params }) {
   try {
@@ -128,6 +129,7 @@ export async function POST(request, { params }) {
       }
     ]);
 
+    invalidateClinicCache();
     return NextResponse.json(inserted[0]);
   } catch (error) {
     console.error('[Payments:POST] Error:', error);

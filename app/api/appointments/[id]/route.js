@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getServerDB } from '@/lib/db';
 import { requireModulePermission } from '@/lib/api-auth';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 export async function PUT(request, { params }) {
   const { errorResponse } = await requireModulePermission(request, 'appointments', 'edit');
@@ -45,6 +46,7 @@ export async function PUT(request, { params }) {
       }
     ]);
 
+    invalidateClinicCache();
     return NextResponse.json(updated);
   } catch (error) {
     console.error('[Appointments:PUT] Error:', error);
@@ -79,6 +81,7 @@ export async function DELETE(request, { params }) {
       ]);
     }
 
+    invalidateClinicCache();
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('[Appointments:DELETE] Error:', error);

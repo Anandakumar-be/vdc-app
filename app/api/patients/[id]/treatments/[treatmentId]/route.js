@@ -2,6 +2,7 @@ import { getDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { verifyToken } from '@/lib/auth';
 import { v4 as uuidv4 } from 'uuid';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 export async function PUT(request, { params }) {
   try {
@@ -66,6 +67,7 @@ export async function PUT(request, { params }) {
       }
     ]);
 
+    invalidateClinicCache();
     return NextResponse.json(updated);
   } catch (error) {
     console.error('[Treatment:Update] Error:', error);
@@ -114,6 +116,7 @@ export async function DELETE(request, { params }) {
       }
     ]);
 
+    invalidateClinicCache();
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('[Treatment:Delete] Error:', error);

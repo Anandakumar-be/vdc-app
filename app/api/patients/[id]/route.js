@@ -2,6 +2,7 @@ import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { isDischargeDocPrescriptionRow, listDischargeDocuments } from '@/lib/discharge-documents-store';
 import { requireModulePermission } from '@/lib/api-auth';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 function calculateAge(dobString) {
   if (!dobString) return null;
@@ -112,6 +113,7 @@ export async function PUT(request, { params }) {
       medicalHistory: data[0].medical_history
     };
     
+    invalidateClinicCache();
     return NextResponse.json(patient);
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -150,6 +152,7 @@ export async function DELETE(request, { params }) {
       await supabase.from('patients').update({ is_deleted: 1 }).eq('id', id);
     }
     
+    invalidateClinicCache();
     return NextResponse.json({ success: true, permanent });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

@@ -5,6 +5,7 @@ import {
   getDischargeDocumentById,
   getDocumentVersionHistory,
 } from '@/lib/discharge-documents-store';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 export async function GET(request, { params }) {
   try {
@@ -36,6 +37,7 @@ export async function DELETE(request, { params }) {
 
     const { id } = await params;
     await deleteDischargeDocument(id);
+    invalidateClinicCache();
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('[API:documents/[id]:DELETE] Error:', error);

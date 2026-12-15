@@ -1,6 +1,7 @@
 import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 export async function GET(request) {
   try {
@@ -62,6 +63,7 @@ export async function PATCH(request) {
       await supabase.from('notifications').update({ read: read ? 1 : 0 }).eq('id', id);
     }
       
+    invalidateClinicCache();
     return NextResponse.json({ success: true });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -84,6 +86,7 @@ export async function DELETE(request) {
       await supabase.from('notifications').delete().eq('id', id);
     }
 
+    invalidateClinicCache();
     return NextResponse.json({ success: true });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

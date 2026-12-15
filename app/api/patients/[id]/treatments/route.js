@@ -2,6 +2,7 @@ import { getDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { verifyToken } from '@/lib/auth';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 export async function POST(request, { params }) {
   try {
@@ -201,6 +202,7 @@ export async function POST(request, { params }) {
       }
     ]);
 
+    invalidateClinicCache();
     return NextResponse.json(Array.isArray(body) ? inserted : (body.treatments ? inserted : inserted[0]));
   } catch (error) {
     console.error('[Treatments:Create] Error:', error);

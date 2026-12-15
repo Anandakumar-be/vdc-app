@@ -58,10 +58,11 @@ export default function Dashboard() {
       const savedUser = JSON.parse(localStorage.getItem('user') || '{}');
       if (savedUser?.role && !user) setUser(savedUser);
 
-      // Fetch stats & appointments only (PatientPicker searches server-side on demand)
+      // Fetch stats & upcoming/today appointments only (PatientPicker searches server-side on demand)
+      const todayIso = new Date().toISOString().split('T')[0];
       const [sData, aData] = await Promise.all([
         fetch('/api/dashboard/stats').then(r => r.json()).catch(() => ({})),
-        fetch('/api/appointments?limit=100').then(r => r.json()).catch(() => []),
+        fetch(`/api/appointments?startDate=${todayIso}&limit=50`).then(r => r.json()).catch(() => []),
       ]);
 
       setStats(sData && typeof sData === 'object' && !Array.isArray(sData) ? sData : { revenue: 0, statusCounts: {}, totalPatients: 0 });
@@ -226,7 +227,27 @@ Dr.S.Ezhil Ethel Selvam
     setNewAppt({ ...newAppt, patientId: pId, patientName: p ? p.name : '' });
   };
 
-  if (loading) return <div style={{ padding: 'var(--space-2xl)', textAlign: 'center' }}>Loading dashboard...</div>;
+  if (loading) {
+    return (
+      <div className="stagger" style={{ minHeight: '70vh' }}>
+        <div className="flex-between" style={{ marginBottom: 'var(--space-lg)' }}>
+          <div>
+            <div style={{ width: '260px', height: '32px', borderRadius: '8px', background: 'rgba(148, 163, 184, 0.16)', marginBottom: '8px' }} />
+            <div style={{ width: '340px', height: '16px', borderRadius: '6px', background: 'rgba(148, 163, 184, 0.12)' }} />
+          </div>
+        </div>
+        <div className="stats-grid" style={{ marginBottom: 'var(--space-lg)' }}>
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="glass-card-flat" style={{ height: '112px', background: 'rgba(148, 163, 184, 0.08)' }} />
+          ))}
+        </div>
+        <div className="dashboard-grid">
+          <div className="glass-card-flat" style={{ height: '320px', background: 'rgba(148, 163, 184, 0.08)' }} />
+          <div className="glass-card-flat" style={{ height: '320px', background: 'rgba(148, 163, 184, 0.08)' }} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="stagger">

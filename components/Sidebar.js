@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useLocalUser } from '@/lib/useLocalUser';
 
@@ -55,10 +56,13 @@ export default function Sidebar({ isOpen, onClose }) {
       <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
         {/* Real VDC Logo & Branding */}
         <Link href="/" className="sidebar-logo" style={{ textDecoration: 'none', padding: '16px 8px', display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: 'var(--space-md)' }}>
-          <img 
-            src="/assets/logo.png" 
-            alt="Victoria Dental Care" 
-            style={{ height: '65px', width: 'auto', maxWidth: '100%', objectFit: 'contain' }} 
+          <Image
+            src="/assets/logo.png"
+            alt="Victoria Dental Care"
+            width={172}
+            height={65}
+            priority
+            style={{ height: '65px', width: 'auto', maxWidth: '100%', objectFit: 'contain' }}
           />
         </Link>
 

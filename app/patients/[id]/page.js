@@ -1,9 +1,15 @@
 'use client';
-import { use, useState, useEffect } from 'react';
+import { use, useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { getStatusBadge } from '../../../lib/data';
 import Modal from '../../../components/Modal';
-import MedicalHistoryForm, { parseMedicalHistory } from '../../../components/MedicalHistoryForm';
+import { parseMedicalHistory } from '../../../components/MedicalHistoryForm';
+
+const MedicalHistoryForm = dynamic(() => import('../../../components/MedicalHistoryForm'), {
+  ssr: false,
+  loading: () => <div style={{ padding: '16px', fontSize: '0.85rem', color: 'var(--color-text-secondary)' }}>Loading medical form...</div>,
+});
 
 function calculateAge(dobString) {
   if (!dobString) return '';
@@ -23,7 +29,7 @@ export default function PatientProfile({ params }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(null);
-  
+
   const [showEditModal, setShowEditModal] = useState(false);
   const [editFormData, setEditFormData] = useState({ name: '', gender: '', dob: '', age: '', phone: '', email: '', address: '', medicalHistory: '' });
   const [isSaving, setIsSaving] = useState(false);
@@ -72,8 +78,10 @@ export default function PatientProfile({ params }) {
   // Clinical records states
   const [activeTab, setActiveTab] = useState('overview');
   const [records, setRecords] = useState({ photos: [], xrays: [], files: [] });
-  const [recordsLoading, setRecordsLoading] = useState(true);
-  
+  const [recordsLoading, setRecordsLoading] = useState(false);
+  const [recordsLoaded, setRecordsLoaded] = useState(false);
+  const [inventoryLoaded, setInventoryLoaded] = useState(false);
+
   const [uploadFile, setUploadFile] = useState(null);
   const [uploadCategory, setUploadCategory] = useState('Before');
   const [uploadNotes, setUploadNotes] = useState('');
@@ -125,12 +133,12 @@ export default function PatientProfile({ params }) {
   function handleTreatmentRowChange(index, field, value) {
     const newList = [...treatmentsList];
     newList[index][field] = value;
-    
+
     if (field === 'description') {
       const autoMaterials = getAutoRecipe(value, inventoryItems);
       newList[index].materials = autoMaterials;
     }
-    
+
     setTreatmentsList(newList);
   }
 
@@ -160,27 +168,62 @@ export default function PatientProfile({ params }) {
       })
       .catch(() => setLoading(false));
 
-    fetchRecords();
+    setRecordsLoaded(false);
+    setInventoryLoaded(false);
     fetchPatientFollowups();
-    fetchInventoryItems();
   }, [id]);
 
-  function fetchInventoryItems() {
+  const fetchInventoryItems = useCallback(() => {
     fetch('/api/inventory/items')
       .then(res => res.json())
       .then(d => {
         setInventoryItems(Array.isArray(d) ? d : []);
+        setInventoryLoaded(true);
       })
       .catch(err => {
         console.error('Failed to fetch inventory:', err);
         setInventoryItems([]);
       });
-  }
+  }, []);
+
+  const fetchRecords = useCallback(() => {
+    setRecordsLoading(true);
+    fetch(`/api/patients/${id}/clinical-records`)
+      .then(res => res.json())
+      .then(d => {
+        if (d && !d.error && typeof d === 'object') {
+          setRecords({
+            photos: Array.isArray(d.photos) ? d.photos : [],
+            xrays: Array.isArray(d.xrays) ? d.xrays : [],
+            files: Array.isArray(d.files) ? d.files : []
+          });
+        }
+        setRecordsLoaded(true);
+        setRecordsLoading(false);
+      })
+      .catch(() => {
+        setRecords({ photos: [], xrays: [], files: [] });
+        setRecordsLoaded(true);
+        setRecordsLoading(false);
+      });
+  }, [id]);
+
+  useEffect(() => {
+    if (activeTab === 'photos' && !recordsLoaded) {
+      fetchRecords();
+    }
+  }, [activeTab, recordsLoaded, fetchRecords]);
+
+  useEffect(() => {
+    if (showTreatModal && !inventoryLoaded) {
+      fetchInventoryItems();
+    }
+  }, [showTreatModal, inventoryLoaded, fetchInventoryItems]);
 
   function getAutoRecipe(description, inventory) {
     const desc = (description || '').toLowerCase();
     const recipe = [];
-    
+
     const findItem = (name) => {
       return inventory.find(i => i.item_name.toLowerCase().includes(name.toLowerCase()));
     };
@@ -208,17 +251,17 @@ export default function PatientProfile({ params }) {
   function handleAddMaterialToRow(rowIndex, itemId) {
     const item = inventoryItems.find(i => i.id === itemId);
     if (!item) return;
-    
+
     const newList = [...treatmentsList];
     const materials = newList[rowIndex].materials || [];
-    
+
     const existingIdx = materials.findIndex(m => m.itemId === itemId);
     if (existingIdx >= 0) {
       materials[existingIdx].quantity += 1;
     } else {
       materials.push({ itemId: item.id, itemName: item.item_name, quantity: 1 });
     }
-    
+
     newList[rowIndex].materials = materials;
     setTreatmentsList(newList);
   }
@@ -287,26 +330,6 @@ export default function PatientProfile({ params }) {
       console.error(e);
       alert('Error deleting follow-up');
     }
-  }
-
-  function fetchRecords() {
-    setRecordsLoading(true);
-    fetch(`/api/patients/${id}/clinical-records`)
-      .then(res => res.json())
-      .then(d => {
-        if (d && !d.error && typeof d === 'object') {
-          setRecords({
-            photos: Array.isArray(d.photos) ? d.photos : [],
-            xrays: Array.isArray(d.xrays) ? d.xrays : [],
-            files: Array.isArray(d.files) ? d.files : []
-          });
-        }
-        setRecordsLoading(false);
-      })
-      .catch(() => {
-        setRecords({ photos: [], xrays: [], files: [] });
-        setRecordsLoading(false);
-      });
   }
 
   // Sync comparison sliders selections
@@ -442,7 +465,7 @@ export default function PatientProfile({ params }) {
         const newRecord = await res.json();
         const isPhoto = ['Before', 'During', 'After'].includes(uploadCategory);
         const isXRay = uploadCategory === 'X-Ray';
-        
+
         if (isPhoto) {
           setRecords(prev => ({ ...prev, photos: [newRecord, ...prev.photos] }));
         } else if (isXRay) {
@@ -716,7 +739,7 @@ export default function PatientProfile({ params }) {
       setPaymentErrorMsg('Payment amount must be greater than zero.');
       return;
     }
-    
+
     const otherPaid = (data.payments || [])
       .filter(p => p.id !== selectedPayment.id)
       .reduce((sum, p) => sum + parseFloat(p.amount), 0);
@@ -876,12 +899,12 @@ export default function PatientProfile({ params }) {
   const getDueStatus = () => {
     if (!patient.due_date) return { text: 'No due date set', type: 'info' };
     if (pendingBalance <= 0.01) return { text: 'Paid in full', type: 'success' };
-    
+
     const today = new Date(todayStr);
     const due = new Date(patient.due_date);
     const timeDiff = due.getTime() - today.getTime();
     const diffDays = Math.ceil(timeDiff / (1000 * 3600 * 24));
-    
+
     if (diffDays < 0) {
       return { text: `Overdue by ${Math.abs(diffDays)} day${Math.abs(diffDays) === 1 ? '' : 's'}`, type: 'danger', days: diffDays };
     } else if (diffDays === 0) {
@@ -942,7 +965,7 @@ export default function PatientProfile({ params }) {
     ledgerItems.sort((a, b) => {
       const dateCompare = a.date.localeCompare(b.date);
       if (dateCompare !== 0) return dateCompare;
-      
+
       if (a.type !== b.type) {
         return a.type === 'Charge' ? -1 : 1;
       }
@@ -983,7 +1006,7 @@ export default function PatientProfile({ params }) {
   const filteredTotalSurgery = filteredTreatments.reduce((sum, t) => sum + (parseFloat(t.surgery_fee) || 0), 0);
   const filteredTotalConsultation = filteredTreatments.reduce((sum, t) => sum + (parseFloat(t.consultation_fee) || 0), 0);
   const filteredGrandTotal = filteredTotalTreatment + filteredTotalSurgery + filteredTotalConsultation;
-  
+
   // Filter payments matching date range
   const filteredPaymentsList = (data.payments || []).filter(p => {
     if (filterStartDate && p.payment_date < filterStartDate) return false;
@@ -999,7 +1022,7 @@ export default function PatientProfile({ params }) {
     <div className="stagger">
       {/* Back */}
       <Link href="/patients" className="btn btn-ghost" style={{ marginBottom: 'var(--space-md)', padding: '6px 0' }}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
         Back to Patients
       </Link>
 
@@ -1011,11 +1034,11 @@ export default function PatientProfile({ params }) {
             <h2>{patient.name}</h2>
             <div className="profile-contact">
               <span className="profile-contact-item">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" /></svg>
                 {patient.phone}
               </span>
               <span className="profile-contact-item">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" /><polyline points="22,6 12,13 2,6" /></svg>
                 {patient.email}
               </span>
               <span className="profile-contact-item">🎂 Age {patient.age != null ? patient.age : 'N/A'}</span>
@@ -1024,8 +1047,8 @@ export default function PatientProfile({ params }) {
             </div>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <Link 
-              href={`/appointments?patientId=${patient.id}&patientName=${encodeURIComponent(patient.name || '')}`} 
+            <Link
+              href={`/appointments?patientId=${patient.id}&patientName=${encodeURIComponent(patient.name || '')}`}
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
@@ -1056,7 +1079,7 @@ export default function PatientProfile({ params }) {
         ].filter(tab => {
           if (!user) return true; // Show all until user loads
           const role = user.role ? user.role.toLowerCase() : '';
-          
+
           if (role === 'admin' || role === 'super_admin' || role === 'doctor') return true;
           if (role === 'receptionist' || role === 'reception') {
             return ['overview', 'documents', 'followups'].includes(tab.id);
@@ -1103,8 +1126,8 @@ export default function PatientProfile({ params }) {
         <div className="stagger">
           {/* Info Cards Row */}
           <div className="stats-grid" style={{ marginBottom: 'var(--space-lg)' }}>
-            <div 
-              className="glass-card stat-card clickable" 
+            <div
+              className="glass-card stat-card clickable"
               onClick={() => setActiveTab('treatments')}
               data-tooltip="Click to view visit history"
             >
@@ -1114,8 +1137,8 @@ export default function PatientProfile({ params }) {
                 <div className="stat-label">Total Visits</div>
               </div>
             </div>
-            <div 
-              className="glass-card stat-card clickable" 
+            <div
+              className="glass-card stat-card clickable"
               onClick={() => setActiveTab('treatments')}
               data-tooltip="Click to view treatments"
             >
@@ -1127,8 +1150,8 @@ export default function PatientProfile({ params }) {
             </div>
             {user?.role === 'admin' && (
               <>
-                <div 
-                  className="glass-card stat-card clickable" 
+                <div
+                  className="glass-card stat-card clickable"
                   onClick={() => setShowBillingModal(true)}
                   data-tooltip="Click to view billing breakdown"
                 >
@@ -1165,8 +1188,8 @@ export default function PatientProfile({ params }) {
               const med = parseMedicalHistory(patient.medicalHistory || patient.medical_history);
               const hasConditions = med.conditions && med.conditions.length > 0;
               return (
-                <div 
-                  className="glass-card stat-card clickable" 
+                <div
+                  className="glass-card stat-card clickable"
                   onClick={() => setShowEditModal(true)}
                   data-tooltip="Click to view or edit medical history"
                   style={{ gridColumn: 'span 2' }}
@@ -1266,9 +1289,9 @@ export default function PatientProfile({ params }) {
                   const linkedPhotos = records.photos.filter(p => p.treatment_id === t.id);
 
                   return (
-                    <div 
-                      key={t.id} 
-                      className="treatment-card" 
+                    <div
+                      key={t.id}
+                      className="treatment-card"
                       onClick={() => openTreatDetailsModal(t, parsed)}
                       style={{ cursor: 'pointer', position: 'relative', marginBottom: '16px' }}
                     >
@@ -1279,26 +1302,26 @@ export default function PatientProfile({ params }) {
                           <div className="treatment-card-title">{treatmentName}</div>
                         </div>
                         <div className="treatment-card-actions" onClick={e => e.stopPropagation()}>
-                          <button 
-                            className="treatment-card-action-btn edit" 
+                          <button
+                            className="treatment-card-action-btn edit"
                             title="Edit Treatment"
                             onClick={(e) => openEditTreatModal(e, t, parsed)}
                           >
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                              <path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4z"/>
+                              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                              <path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4z" />
                             </svg>
                           </button>
-                          <button 
-                            className="treatment-card-action-btn delete" 
+                          <button
+                            className="treatment-card-action-btn delete"
                             title="Delete Treatment"
                             onClick={(e) => handleDeleteTreatment(t.id)}
                           >
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <polyline points="3 6 5 6 21 6"/>
-                              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                              <line x1="10" y1="11" x2="10" y2="17"/>
-                              <line x1="14" y1="11" x2="14" y2="17"/>
+                              <polyline points="3 6 5 6 21 6" />
+                              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                              <line x1="10" y1="11" x2="10" y2="17" />
+                              <line x1="14" y1="11" x2="14" y2="17" />
                             </svg>
                           </button>
                         </div>
@@ -1308,20 +1331,20 @@ export default function PatientProfile({ params }) {
                           {notesStr}
                         </div>
                       )}
-                      
+
                       {/* Linked Photos Gallery */}
                       {linkedPhotos.length > 0 && (
                         <div style={{ marginTop: '12px', borderTop: '1px solid var(--color-border)', paddingTop: '8px' }} onClick={e => e.stopPropagation()}>
                           <span style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'block', marginBottom: '6px' }}>Clinical Photos:</span>
                           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                             {linkedPhotos.map(p => (
-                              <div 
-                                key={p.id} 
-                                onClick={(e) => { 
-                                  e.stopPropagation(); 
-                                  setPreviewRecord(p); 
-                                  setPreviewType('photo'); 
-                                  setZoomScale(1); 
+                              <div
+                                key={p.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPreviewRecord(p);
+                                  setPreviewType('photo');
+                                  setZoomScale(1);
                                 }}
                                 style={{ position: 'relative', width: '56px', height: '56px', borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--color-border)', cursor: 'pointer' }}
                                 title={`Click to preview photo (${p.category})`}
@@ -1434,17 +1457,17 @@ export default function PatientProfile({ params }) {
                         <td>{pay.notes || '-'}</td>
                         <td>
                           <div style={{ display: 'flex', gap: '8px' }}>
-                            <a 
-                              href={`/api/patients/${id}/payments/${pay.id}/receipt-pdf`} 
-                              target="_blank" 
-                              rel="noreferrer" 
-                              className="badge" 
+                            <a
+                              href={`/api/patients/${id}/payments/${pay.id}/receipt-pdf`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="badge"
                               style={{ cursor: 'pointer', textDecoration: 'none', background: 'rgba(16, 185, 129, 0.1)', color: 'var(--color-success)', border: 'none' }}
                             >
                               🖨️ Receipt
                             </a>
-                            <button 
-                              className="badge" 
+                            <button
+                              className="badge"
                               style={{ cursor: 'pointer', border: 'none', background: 'rgba(245, 158, 11, 0.1)', color: 'var(--color-warning)' }}
                               onClick={() => {
                                 setSelectedPayment(pay);
@@ -1460,8 +1483,8 @@ export default function PatientProfile({ params }) {
                             >
                               ✏️ Edit
                             </button>
-                            <button 
-                              className="badge" 
+                            <button
+                              className="badge"
                               style={{ cursor: 'pointer', border: 'none', background: 'var(--color-danger-light)', color: 'var(--color-danger)' }}
                               onClick={() => handleDeletePayment(pay.id)}
                             >
@@ -1491,7 +1514,7 @@ export default function PatientProfile({ params }) {
               <h2 className="section-title">E-Prescriptions & Bills</h2>
               <button className="btn btn-primary btn-sm" onClick={() => setShowRxModal(true)}>+ New Prescription</button>
             </div>
-            
+
             {patientPrescriptions.length > 0 ? (
               <div className="table-container">
                 <table className="data-table">
@@ -1514,8 +1537,8 @@ export default function PatientProfile({ params }) {
                           const medsTotal = parsedMeds.reduce((s, m) => s + (parseFloat(m.price) || 0), 0);
                           total = medsTotal + (parseFloat(rx.surgeon_fee) || 0);
                         }
-                      } catch(e) { }
-                      
+                      } catch (e) { }
+
                       return (
                         <tr key={rx.id}>
                           <td style={{ fontWeight: 500 }}>{rx.date}</td>
@@ -1526,11 +1549,11 @@ export default function PatientProfile({ params }) {
                             {rx.pdf_url && <a href={rx.pdf_url} target="_blank" rel="noreferrer" className="badge badge-info" style={{ cursor: 'pointer', textDecoration: 'none' }}>⬇️ PDF E-Bill</a>}
                             {rx.pdf_url && patient.phone && (
                               <a
-                                 href={`https://wa.me/${patient.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello, this is your dental invoice from Victoria Dental Care.\n\nInvoice Number: RX-${rx.id.substring(0, 8).toUpperCase()}\nTotal Amount: ₹${total.toFixed(2)}\n\nDownload your E-Bill here: ${typeof window !== 'undefined' ? window.location.origin : (process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000')}${rx.pdf_url}`)}`}
-                                 target="_blank"
-                                 rel="noreferrer"
-                                 className="badge"
-                                 style={{ cursor: 'pointer', textDecoration: 'none', background: 'rgba(37, 211, 102, 0.15)', color: '#25d366', border: 'none' }}
+                                href={`https://wa.me/${patient.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello, this is your dental invoice from Victoria Dental Care.\n\nInvoice Number: RX-${rx.id.substring(0, 8).toUpperCase()}\nTotal Amount: ₹${total.toFixed(2)}\n\nDownload your E-Bill here: ${typeof window !== 'undefined' ? window.location.origin : (process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000')}${rx.pdf_url}`)}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="badge"
+                                style={{ cursor: 'pointer', textDecoration: 'none', background: 'rgba(37, 211, 102, 0.15)', color: '#25d366', border: 'none' }}
                               >💬 WhatsApp</a>
                             )}
                             <button className="badge" style={{ cursor: 'pointer', border: 'none', background: 'var(--color-danger-light)', color: 'var(--color-danger)' }} onClick={() => handleDeletePrescription(rx.id)}>🗑️ Delete</button>
@@ -1582,8 +1605,8 @@ export default function PatientProfile({ params }) {
                           {doc.document_type === 'both'
                             ? 'Summary + Receipt'
                             : doc.document_type === 'receipt'
-                            ? 'Receipt'
-                            : 'Discharge Summary'}
+                              ? 'Receipt'
+                              : 'Discharge Summary'}
                         </td>
                         <td style={{ textTransform: 'uppercase' }}>{doc.language || 'en'}</td>
                         <td><span className="badge badge-info">v{doc.version || 1}</span></td>
@@ -1638,11 +1661,11 @@ export default function PatientProfile({ params }) {
               <form onSubmit={handleUploadRecord}>
                 <div className="input-group" style={{ marginBottom: '12px' }}>
                   <label>Select File *</label>
-                  <input 
-                    type="file" 
+                  <input
+                    type="file"
                     id="file-upload-input"
-                    className="input-field" 
-                    onChange={e => setUploadFile(e.target.files[0])} 
+                    className="input-field"
+                    onChange={e => setUploadFile(e.target.files[0])}
                     style={{ padding: '6px 10px', fontSize: '0.85rem' }}
                     required
                   />
@@ -1651,9 +1674,9 @@ export default function PatientProfile({ params }) {
                 <div className="grid-2" style={{ gap: '12px', marginBottom: '12px' }}>
                   <div className="input-group" style={{ marginBottom: 0 }}>
                     <label>Category *</label>
-                    <select 
-                      className="input-field" 
-                      value={uploadCategory} 
+                    <select
+                      className="input-field"
+                      value={uploadCategory}
                       onChange={e => setUploadCategory(e.target.value)}
                       style={{ fontSize: '0.85rem', padding: '8px 12px' }}
                     >
@@ -1669,9 +1692,9 @@ export default function PatientProfile({ params }) {
 
                   <div className="input-group" style={{ marginBottom: 0 }}>
                     <label>Link to Treatment (Optional)</label>
-                    <select 
-                      className="input-field" 
-                      value={uploadTreatmentId} 
+                    <select
+                      className="input-field"
+                      value={uploadTreatmentId}
                       onChange={e => setUploadTreatmentId(e.target.value)}
                       style={{ fontSize: '0.85rem', padding: '8px 12px' }}
                     >
@@ -1696,19 +1719,19 @@ export default function PatientProfile({ params }) {
 
                 <div className="input-group" style={{ marginBottom: '16px' }}>
                   <label>Clinical Notes / Description</label>
-                  <textarea 
-                    className="input-field" 
-                    placeholder="Enter details about this image/record..." 
-                    rows={3} 
-                    value={uploadNotes} 
+                  <textarea
+                    className="input-field"
+                    placeholder="Enter details about this image/record..."
+                    rows={3}
+                    value={uploadNotes}
                     onChange={e => setUploadNotes(e.target.value)}
                     style={{ fontSize: '0.85rem' }}
                   />
                 </div>
 
-                <button 
-                  type="submit" 
-                  className="btn btn-primary" 
+                <button
+                  type="submit"
+                  className="btn btn-primary"
                   disabled={isUploading}
                   style={{ width: '100%' }}
                 >
@@ -1727,9 +1750,9 @@ export default function PatientProfile({ params }) {
                   <div className="grid-2" style={{ gap: '12px' }}>
                     <div className="input-group" style={{ marginBottom: 0 }}>
                       <label style={{ fontSize: '0.75rem' }}>Select Before Photo</label>
-                      <select 
-                        className="input-field" 
-                        value={beforeImageId} 
+                      <select
+                        className="input-field"
+                        value={beforeImageId}
                         onChange={e => setBeforeImageId(e.target.value)}
                         style={{ fontSize: '0.8rem', padding: '6px 10px' }}
                       >
@@ -1740,9 +1763,9 @@ export default function PatientProfile({ params }) {
                     </div>
                     <div className="input-group" style={{ marginBottom: 0 }}>
                       <label style={{ fontSize: '0.75rem' }}>Select After Photo</label>
-                      <select 
-                        className="input-field" 
-                        value={afterImageId} 
+                      <select
+                        className="input-field"
+                        value={afterImageId}
                         onChange={e => setAfterImageId(e.target.value)}
                         style={{ fontSize: '0.8rem', padding: '6px 10px' }}
                       >
@@ -1754,55 +1777,57 @@ export default function PatientProfile({ params }) {
                   </div>
 
                   {/* Slider Widget */}
-                  {records.photos.find(p => p.id === beforeImageId || (records.photos.filter(x => x.category === 'Before')[0]?.id === p.id)) && 
-                   records.photos.find(p => p.id === afterImageId || (records.photos.filter(x => x.category === 'After')[0]?.id === p.id)) && (
-                    <div style={{ position: 'relative', width: '100%', aspectRatio: '16/10', overflow: 'hidden', borderRadius: '12px', border: '1px solid var(--color-border)', flex: 1, minHeight: '200px' }}>
-                      {/* Before Image */}
-                      <img 
-                        src={(records.photos.find(p => p.id === beforeImageId) || records.photos.filter(p => p.category === 'Before')[0]).file_url} 
-                        alt="Before" 
-                        style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', objectFit: 'cover' }} 
-                      />
-                      <div style={{ position: 'absolute', bottom: 8, left: 8, background: 'rgba(0,0,0,0.65)', color: '#fff', padding: '2px 8px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', zIndex: 5 }}>
-                        Before
-                      </div>
-
-                      {/* After Image */}
-                      <img 
-                        src={(records.photos.find(p => p.id === afterImageId) || records.photos.filter(p => p.category === 'After')[0]).file_url} 
-                        alt="After" 
-                        style={{ 
-                          position: 'absolute', 
-                          top: 0, 
-                          left: 0, 
-                          width: '100%', 
-                          height: '100%', 
-                          objectFit: 'cover',
-                          clipPath: `polygon(0 0, ${sliderPos}% 0, ${sliderPos}% 100%, 0 100%)`
-                        }} 
-                      />
-                      <div style={{ position: 'absolute', bottom: 8, right: 8, background: 'var(--color-accent)', color: '#fff', padding: '2px 8px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', zIndex: 5 }}>
-                        After
-                      </div>
-
-                      {/* Slider bar line */}
-                      <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${sliderPos}%`, width: '2px', background: '#fff', zIndex: 10, pointerEvents: 'none' }}>
-                        <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '30px', height: '30px', borderRadius: '50%', background: '#fff', border: '2px solid var(--color-accent)', boxShadow: '0 2px 6px rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-accent)', fontWeight: 'bold', fontSize: '12px' }}>
-                          ↔
+                  {records.photos.find(p => p.id === beforeImageId || (records.photos.filter(x => x.category === 'Before')[0]?.id === p.id)) &&
+                    records.photos.find(p => p.id === afterImageId || (records.photos.filter(x => x.category === 'After')[0]?.id === p.id)) && (
+                      <div style={{ position: 'relative', width: '100%', aspectRatio: '16/10', overflow: 'hidden', borderRadius: '12px', border: '1px solid var(--color-border)', flex: 1, minHeight: '200px' }}>
+                        {/* Before Image */}
+                        <img
+                          src={(records.photos.find(p => p.id === beforeImageId) || records.photos.filter(p => p.category === 'Before')[0]).file_url}
+                          alt="Before"
+                          loading="lazy"
+                          style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                        <div style={{ position: 'absolute', bottom: 8, left: 8, background: 'rgba(0,0,0,0.65)', color: '#fff', padding: '2px 8px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', zIndex: 5 }}>
+                          Before
                         </div>
-                      </div>
 
-                      {/* Range overlay */}
-                      <input 
-                        type="range" 
-                        min="0" 
-                        max="100" 
-                        value={sliderPos} 
-                        onChange={(e) => setSliderPos(parseFloat(e.target.value))} 
-                        style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'ew-resize', zIndex: 20 }} 
-                      />
-                    </div>
-                  )}
+                        {/* After Image */}
+                        <img
+                          src={(records.photos.find(p => p.id === afterImageId) || records.photos.filter(p => p.category === 'After')[0]).file_url}
+                          alt="After"
+                          loading="lazy"
+                          style={{
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'cover',
+                            clipPath: `polygon(0 0, ${sliderPos}% 0, ${sliderPos}% 100%, 0 100%)`
+                          }}
+                        />
+                        <div style={{ position: 'absolute', bottom: 8, right: 8, background: 'var(--color-accent)', color: '#fff', padding: '2px 8px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', zIndex: 5 }}>
+                          After
+                        </div>
+
+                        {/* Slider bar line */}
+                        <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${sliderPos}%`, width: '2px', background: '#fff', zIndex: 10, pointerEvents: 'none' }}>
+                          <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '30px', height: '30px', borderRadius: '50%', background: '#fff', border: '2px solid var(--color-accent)', boxShadow: '0 2px 6px rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-accent)', fontWeight: 'bold', fontSize: '12px' }}>
+                            ↔
+                          </div>
+                        </div>
+
+                        {/* Range overlay */}
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={sliderPos}
+                          onChange={(e) => setSliderPos(parseFloat(e.target.value))}
+                          style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'ew-resize', zIndex: 20 }}
+                        />
+                      </div>
+                    )}
                 </div>
               ) : (
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px', textAlign: 'center', border: '1px dashed var(--color-border)', borderRadius: '12px', background: 'rgba(255,255,255,0.01)' }}>
@@ -1821,7 +1846,7 @@ export default function PatientProfile({ params }) {
               <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text-primary)', margin: 0 }}>
                 📂 Clinical Records Gallery
               </h3>
-              
+
               {/* Gallery filter tags */}
               <div style={{ display: 'flex', gap: '6px', background: 'rgba(255,255,255,0.03)', padding: '4px', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
                 {[
@@ -1859,120 +1884,120 @@ export default function PatientProfile({ params }) {
                 ...records.xrays.map(r => ({ ...r, type: 'xray' })),
                 ...records.files.map(r => ({ ...r, type: 'file' }))
               ].sort((a, b) => new Date(b.uploaded_at) - new Date(a.uploaded_at))
-               .filter(r => {
-                 if (galleryFilter === 'all') return true;
-                 if (galleryFilter === 'photos') return r.type === 'photo';
-                 if (galleryFilter === 'xrays') return r.type === 'xray';
-                 if (galleryFilter === 'files') return r.type === 'file';
-                 return true;
-               }).length > 0 ? (
+                .filter(r => {
+                  if (galleryFilter === 'all') return true;
+                  if (galleryFilter === 'photos') return r.type === 'photo';
+                  if (galleryFilter === 'xrays') return r.type === 'xray';
+                  if (galleryFilter === 'files') return r.type === 'file';
+                  return true;
+                }).length > 0 ? (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '16px' }}>
                   {[
                     ...records.photos.map(r => ({ ...r, type: 'photo' })),
                     ...records.xrays.map(r => ({ ...r, type: 'xray' })),
                     ...records.files.map(r => ({ ...r, type: 'file' }))
                   ].sort((a, b) => new Date(b.uploaded_at) - new Date(a.uploaded_at))
-                   .filter(r => {
-                     if (galleryFilter === 'all') return true;
-                     if (galleryFilter === 'photos') return r.type === 'photo';
-                     if (galleryFilter === 'xrays') return r.type === 'xray';
-                     if (galleryFilter === 'files') return r.type === 'file';
-                     return true;
-                   }).map(item => {
-                    const isDoc = item.type === 'file';
-                    const uploadDateStr = new Date(item.uploaded_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-                    
-                    return (
-                      <div 
-                        key={item.id}
-                        className="glass-card"
-                        style={{ padding: 0, borderRadius: '12px', overflow: 'hidden', display: 'flex', flexDirection: 'column', height: '240px', position: 'relative', border: '1px solid var(--color-border)', transition: 'transform 0.2s ease' }}
-                        onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-4px)'}
-                        onMouseLeave={e => e.currentTarget.style.transform = 'none'}
-                      >
-                        {/* Thumbnail */}
-                        <div style={{ height: '130px', background: 'rgba(255,255,255,0.01)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', borderBottom: '1px solid var(--color-border)', overflow: 'hidden' }}>
-                          {isDoc ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
-                              <span style={{ fontSize: '3rem' }}>📄</span>
-                              <span style={{ fontSize: '0.65rem', fontWeight: 'bold', color: 'var(--color-text-secondary)', textTransform: 'uppercase' }}>{item.category}</span>
-                            </div>
-                          ) : (
-                            <img src={item.file_url} alt={item.file_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                          )}
+                    .filter(r => {
+                      if (galleryFilter === 'all') return true;
+                      if (galleryFilter === 'photos') return r.type === 'photo';
+                      if (galleryFilter === 'xrays') return r.type === 'xray';
+                      if (galleryFilter === 'files') return r.type === 'file';
+                      return true;
+                    }).map(item => {
+                      const isDoc = item.type === 'file';
+                      const uploadDateStr = new Date(item.uploaded_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 
-                          {/* Hover Overlay */}
-                          <div 
-                            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', opacity: 0, transition: 'opacity 0.2s ease', cursor: 'default' }}
-                            onMouseEnter={e => e.currentTarget.style.opacity = 1}
-                            onMouseLeave={e => e.currentTarget.style.opacity = 0}
-                          >
-                            {!isDoc && (
-                              <button 
-                                className="btn btn-secondary btn-sm" 
-                                style={{ padding: '6px 10px', background: '#fff', color: '#000', border: 'none' }}
-                                onClick={() => {
-                                  setPreviewRecord(item);
-                                  setPreviewType(item.type);
-                                  setZoomScale(1);
-                                }}
-                              >
-                                🔍 Preview
-                              </button>
-                            )}
-                            <a 
-                              href={item.file_url} 
-                              download={item.file_name}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="btn btn-secondary btn-sm" 
-                              style={{ padding: '6px 10px', textDecoration: 'none', background: 'rgba(255,255,255,0.2)', color: '#fff', border: '1px solid #fff' }}
-                            >
-                              ⬇️ Download
-                            </a>
-                          </div>
-                        </div>
-
-                        {/* Card metadata details */}
-                        <div style={{ padding: '10px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', fontSize: '0.75rem' }}>
-                          <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                              <span className="badge" style={{ 
-                                fontSize: '0.6rem', 
-                                padding: '1px 6px', 
-                                border: 'none', 
-                                background: item.type === 'photo' ? 'rgba(59, 130, 246, 0.15)' : 
-                                            item.type === 'xray' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(175, 82, 222, 0.15)',
-                                color: item.type === 'photo' ? 'var(--color-accent)' : 
-                                       item.type === 'xray' ? 'var(--color-success)' : 'var(--color-purple)'
-                              }}>
-                                {item.category || 'X-Ray'}
-                              </span>
-                              <span style={{ color: 'var(--color-text-secondary)', fontSize: '0.65rem' }}>{uploadDateStr}</span>
-                            </div>
-                            <div style={{ fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--color-text-primary)' }} title={item.file_name}>
-                              {item.file_name}
-                            </div>
-                            {item.notes && (
-                              <div style={{ color: 'var(--color-text-secondary)', marginTop: '4px', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', lineHeight: '1.2' }} title={item.notes}>
-                                {item.notes}
+                      return (
+                        <div
+                          key={item.id}
+                          className="glass-card"
+                          style={{ padding: 0, borderRadius: '12px', overflow: 'hidden', display: 'flex', flexDirection: 'column', height: '240px', position: 'relative', border: '1px solid var(--color-border)', transition: 'transform 0.2s ease' }}
+                          onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-4px)'}
+                          onMouseLeave={e => e.currentTarget.style.transform = 'none'}
+                        >
+                          {/* Thumbnail */}
+                          <div style={{ height: '130px', background: 'rgba(255,255,255,0.01)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', borderBottom: '1px solid var(--color-border)', overflow: 'hidden' }}>
+                            {isDoc ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+                                <span style={{ fontSize: '3rem' }}>📄</span>
+                                <span style={{ fontSize: '0.65rem', fontWeight: 'bold', color: 'var(--color-text-secondary)', textTransform: 'uppercase' }}>{item.category}</span>
                               </div>
+                            ) : (
+                              <img src={item.file_url} alt={item.file_name} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                             )}
+
+                            {/* Hover Overlay */}
+                            <div
+                              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', opacity: 0, transition: 'opacity 0.2s ease', cursor: 'default' }}
+                              onMouseEnter={e => e.currentTarget.style.opacity = 1}
+                              onMouseLeave={e => e.currentTarget.style.opacity = 0}
+                            >
+                              {!isDoc && (
+                                <button
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ padding: '6px 10px', background: '#fff', color: '#000', border: 'none' }}
+                                  onClick={() => {
+                                    setPreviewRecord(item);
+                                    setPreviewType(item.type);
+                                    setZoomScale(1);
+                                  }}
+                                >
+                                  🔍 Preview
+                                </button>
+                              )}
+                              <a
+                                href={item.file_url}
+                                download={item.file_name}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="btn btn-secondary btn-sm"
+                                style={{ padding: '6px 10px', textDecoration: 'none', background: 'rgba(255,255,255,0.2)', color: '#fff', border: '1px solid #fff' }}
+                              >
+                                ⬇️ Download
+                              </a>
+                            </div>
                           </div>
 
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', borderTop: '1px solid var(--color-border)', paddingTop: '6px', fontSize: '0.65rem', color: 'var(--color-text-secondary)' }}>
-                            <span>👨‍⚕️ {item.uploaded_by}</span>
-                            <button 
-                              style={{ border: 'none', background: 'none', color: 'var(--color-danger)', cursor: 'pointer', fontWeight: 'bold' }}
-                              onClick={() => handleDeleteRecord(item.id, item.type, item.file_name)}
-                            >
-                              🗑️ Delete
-                            </button>
+                          {/* Card metadata details */}
+                          <div style={{ padding: '10px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', fontSize: '0.75rem' }}>
+                            <div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                                <span className="badge" style={{
+                                  fontSize: '0.6rem',
+                                  padding: '1px 6px',
+                                  border: 'none',
+                                  background: item.type === 'photo' ? 'rgba(59, 130, 246, 0.15)' :
+                                    item.type === 'xray' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(175, 82, 222, 0.15)',
+                                  color: item.type === 'photo' ? 'var(--color-accent)' :
+                                    item.type === 'xray' ? 'var(--color-success)' : 'var(--color-purple)'
+                                }}>
+                                  {item.category || 'X-Ray'}
+                                </span>
+                                <span style={{ color: 'var(--color-text-secondary)', fontSize: '0.65rem' }}>{uploadDateStr}</span>
+                              </div>
+                              <div style={{ fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--color-text-primary)' }} title={item.file_name}>
+                                {item.file_name}
+                              </div>
+                              {item.notes && (
+                                <div style={{ color: 'var(--color-text-secondary)', marginTop: '4px', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', lineHeight: '1.2' }} title={item.notes}>
+                                  {item.notes}
+                                </div>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', borderTop: '1px solid var(--color-border)', paddingTop: '6px', fontSize: '0.65rem', color: 'var(--color-text-secondary)' }}>
+                              <span>👨‍⚕️ {item.uploaded_by}</span>
+                              <button
+                                style={{ border: 'none', background: 'none', color: 'var(--color-danger)', cursor: 'pointer', fontWeight: 'bold' }}
+                                onClick={() => handleDeleteRecord(item.id, item.type, item.file_name)}
+                              >
+                                🗑️ Delete
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
                 </div>
               ) : (
                 <div style={{ padding: '40px', textAlign: 'center', color: 'var(--color-text-secondary)', border: '1px dashed var(--color-border)', borderRadius: '12px', background: 'rgba(255,255,255,0.01)' }}>
@@ -2013,22 +2038,22 @@ export default function PatientProfile({ params }) {
                         </p>
                       )}
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', borderTop: '1px solid var(--color-border)', paddingTop: '10px' }}>
-                        <button 
-                          className="btn btn-sm" 
+                        <button
+                          className="btn btn-sm"
                           style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', padding: '6px 12px', border: 'none', borderRadius: '6px', fontWeight: '600' }}
                           onClick={() => handleUpdateFollowupStatus(f.id, 'Completed')}
                         >
                           ✓ Complete
                         </button>
-                        <button 
-                          className="btn btn-sm" 
+                        <button
+                          className="btn btn-sm"
                           style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', padding: '6px 12px', border: 'none', borderRadius: '6px', fontWeight: '600' }}
                           onClick={() => handleUpdateFollowupStatus(f.id, 'Missed')}
                         >
                           ✕ Missed
                         </button>
-                        <button 
-                          className="btn btn-sm btn-ghost" 
+                        <button
+                          className="btn btn-sm btn-ghost"
                           style={{ padding: '6px 12px', color: 'var(--color-text-secondary)' }}
                           onClick={() => handleDeleteFollowup(f.id)}
                         >
@@ -2054,7 +2079,7 @@ export default function PatientProfile({ params }) {
                 <div style={{ padding: '24px', textAlign: 'center', color: 'var(--color-text-secondary)' }}>Loading history...</div>
               ) : patientFollowups.filter(f => f.status !== 'Scheduled').length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '450px', overflowY: 'auto', paddingRight: '4px' }}>
-                  {patientFollowups.filter(f => f.status !== 'Scheduled').sort((a,b) => b.followup_date.localeCompare(a.followup_date)).map(f => {
+                  {patientFollowups.filter(f => f.status !== 'Scheduled').sort((a, b) => b.followup_date.localeCompare(a.followup_date)).map(f => {
                     let statusColor = 'var(--color-text-secondary)';
                     let statusBg = 'rgba(255,255,255,0.05)';
                     if (f.status === 'Completed') {
@@ -2080,8 +2105,8 @@ export default function PatientProfile({ params }) {
                           <span style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Date: {f.followup_date}</span>
                           {f.notes && <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginTop: '4px', fontStyle: 'italic' }}>Notes: {f.notes}</div>}
                         </div>
-                        <button 
-                          className="badge" 
+                        <button
+                          className="badge"
                           style={{ background: 'rgba(255,255,255,0.05)', color: 'var(--color-text-secondary)', border: 'none', cursor: 'pointer' }}
                           onClick={() => handleUpdateFollowupStatus(f.id, 'Scheduled')}
                         >
@@ -2112,20 +2137,20 @@ export default function PatientProfile({ params }) {
         <div className="grid-2">
           <div className="input-group">
             <label>Full Name *</label>
-            <input 
-              type="text" 
-              className="input-field" 
-              placeholder="John Doe" 
-              value={editFormData.name} 
-              onChange={e => setEditFormData({...editFormData, name: e.target.value})} 
+            <input
+              type="text"
+              className="input-field"
+              placeholder="John Doe"
+              value={editFormData.name}
+              onChange={e => setEditFormData({ ...editFormData, name: e.target.value })}
             />
           </div>
           <div className="input-group">
             <label>Gender *</label>
-            <select 
-              className="input-field" 
-              value={editFormData.gender} 
-              onChange={e => setEditFormData({...editFormData, gender: e.target.value})}
+            <select
+              className="input-field"
+              value={editFormData.gender}
+              onChange={e => setEditFormData({ ...editFormData, gender: e.target.value })}
             >
               <option value="">Select Gender</option>
               <option value="Male">Male</option>
@@ -2140,11 +2165,11 @@ export default function PatientProfile({ params }) {
         <div className="grid-2">
           <div className="input-group">
             <label>Date of Birth</label>
-            <input 
-              type="date" 
-              className="input-field theme-input" 
+            <input
+              type="date"
+              className="input-field theme-input"
               max={new Date().toISOString().split('T')[0]}
-              value={editFormData.dob} 
+              value={editFormData.dob}
               onChange={e => {
                 const dobVal = e.target.value;
                 const calcAge = calculateAge(dobVal);
@@ -2153,17 +2178,17 @@ export default function PatientProfile({ params }) {
                   dob: dobVal,
                   age: calcAge !== '' ? String(calcAge) : editFormData.age
                 });
-              }} 
+              }}
             />
           </div>
           <div className="input-group">
             <label>Age</label>
-            <input 
-              type="text" 
-              className="input-field" 
-              placeholder="Auto-calculated from DOB" 
-              value={editFormData.age ? `${editFormData.age} years` : ''} 
-              readOnly 
+            <input
+              type="text"
+              className="input-field"
+              placeholder="Auto-calculated from DOB"
+              value={editFormData.age ? `${editFormData.age} years` : ''}
+              readOnly
               style={{ background: 'var(--color-bg-secondary)', cursor: 'not-allowed', color: 'var(--color-text-primary)' }}
             />
           </div>
@@ -2173,22 +2198,22 @@ export default function PatientProfile({ params }) {
         <div className="grid-2">
           <div className="input-group">
             <label>Phone Number</label>
-            <input 
-              type="tel" 
-              className="input-field" 
-              placeholder="+91 98765 43210" 
-              value={editFormData.phone} 
-              onChange={e => setEditFormData({...editFormData, phone: e.target.value})} 
+            <input
+              type="tel"
+              className="input-field"
+              placeholder="+91 98765 43210"
+              value={editFormData.phone}
+              onChange={e => setEditFormData({ ...editFormData, phone: e.target.value })}
             />
           </div>
           <div className="input-group">
             <label>Email Address</label>
-            <input 
-              type="email" 
-              className="input-field" 
-              placeholder="john@email.com" 
-              value={editFormData.email} 
-              onChange={e => setEditFormData({...editFormData, email: e.target.value})} 
+            <input
+              type="email"
+              className="input-field"
+              placeholder="john@email.com"
+              value={editFormData.email}
+              onChange={e => setEditFormData({ ...editFormData, email: e.target.value })}
             />
           </div>
         </div>
@@ -2196,21 +2221,21 @@ export default function PatientProfile({ params }) {
         {/* Row 4: Address (Full Width) */}
         <div className="input-group">
           <label>Address</label>
-          <textarea 
-            className="input-field" 
-            placeholder="Full address..." 
-            rows={2} 
-            value={editFormData.address} 
-            onChange={e => setEditFormData({...editFormData, address: e.target.value})} 
+          <textarea
+            className="input-field"
+            placeholder="Full address..."
+            rows={2}
+            value={editFormData.address}
+            onChange={e => setEditFormData({ ...editFormData, address: e.target.value })}
           />
         </div>
 
         {/* Medical History */}
         <div className="input-group">
           <label>Medical History & Conditions</label>
-          <MedicalHistoryForm 
-            value={editFormData.medicalHistory} 
-            onChange={val => setEditFormData({...editFormData, medicalHistory: val})} 
+          <MedicalHistoryForm
+            value={editFormData.medicalHistory}
+            onChange={val => setEditFormData({ ...editFormData, medicalHistory: val })}
           />
         </div>
       </Modal>
@@ -2225,11 +2250,11 @@ export default function PatientProfile({ params }) {
         <div className="grid-2">
           <div className="input-group">
             <label>Date</label>
-            <input type="date" className="input-field" value={rxFormData.date} onChange={e => setRxFormData({...rxFormData, date: e.target.value})} />
+            <input type="date" className="input-field" value={rxFormData.date} onChange={e => setRxFormData({ ...rxFormData, date: e.target.value })} />
           </div>
           <div className="input-group">
             <label>Diagnosis (Optional)</label>
-            <input type="text" className="input-field" placeholder="e.g. Gum Infection" value={rxFormData.diagnosis} onChange={e => setRxFormData({...rxFormData, diagnosis: e.target.value})} />
+            <input type="text" className="input-field" placeholder="e.g. Gum Infection" value={rxFormData.diagnosis} onChange={e => setRxFormData({ ...rxFormData, diagnosis: e.target.value })} />
           </div>
         </div>
         <div className="input-group">
@@ -2250,12 +2275,12 @@ export default function PatientProfile({ params }) {
         <div className="grid-2">
           <div className="input-group">
             <label>Surgeon Fee (₹)</label>
-            <input type="number" className="input-field" placeholder="0" value={rxFormData.surgeonFee} onChange={e => setRxFormData({...rxFormData, surgeonFee: e.target.value})} disabled={user?.role !== 'admin'} />
+            <input type="number" className="input-field" placeholder="0" value={rxFormData.surgeonFee} onChange={e => setRxFormData({ ...rxFormData, surgeonFee: e.target.value })} disabled={user?.role !== 'admin'} />
           </div>
         </div>
         <div className="input-group">
           <label>Notes / Instructions (Optional)</label>
-          <textarea className="input-field" placeholder="Take after food. Drink plenty of water." rows={3} value={rxFormData.notes} onChange={e => setRxFormData({...rxFormData, notes: e.target.value})} />
+          <textarea className="input-field" placeholder="Take after food. Drink plenty of water." rows={3} value={rxFormData.notes} onChange={e => setRxFormData({ ...rxFormData, notes: e.target.value })} />
         </div>
       </Modal>
 
@@ -2281,9 +2306,9 @@ export default function PatientProfile({ params }) {
           {treatmentsList.map((item, idx) => (
             <div key={idx} style={{ background: 'rgba(255,255,255,0.02)', padding: '16px', borderRadius: '12px', border: '1px solid var(--color-border)', position: 'relative' }}>
               {treatmentsList.length > 1 && (
-                <button 
-                  type="button" 
-                  className="btn btn-ghost btn-sm" 
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
                   onClick={() => handleRemoveTreatmentRow(idx)}
                   style={{ position: 'absolute', top: 8, right: 8, color: 'var(--color-danger)', padding: '4px 8px' }}
                 >
@@ -2291,59 +2316,59 @@ export default function PatientProfile({ params }) {
                 </button>
               )}
               <h4 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '12px', color: 'var(--color-accent)' }}>Treatment #{idx + 1}</h4>
-              
+
               <div className="input-group" style={{ marginBottom: '8px' }}>
                 <label>Treatment Name / Description (Required)</label>
-                <input 
-                  type="text" 
-                  className="input-field" 
-                  placeholder="e.g. Scaling, Extraction, Root Canal" 
-                  value={item.description} 
-                  onChange={e => handleTreatmentRowChange(idx, 'description', e.target.value)} 
+                <input
+                  type="text"
+                  className="input-field"
+                  placeholder="e.g. Scaling, Extraction, Root Canal"
+                  value={item.description}
+                  onChange={e => handleTreatmentRowChange(idx, 'description', e.target.value)}
                 />
               </div>
 
               <div className="grid-3" style={{ marginTop: '8px' }}>
                 <div className="input-group">
                   <label style={{ fontSize: '0.75rem' }}>Treatment Fee (₹)</label>
-                  <input 
-                    type="number" 
-                    className="input-field" 
-                    placeholder="0" 
-                    value={item.treatmentFee} 
-                    onChange={e => handleTreatmentRowChange(idx, 'treatmentFee', e.target.value)} 
+                  <input
+                    type="number"
+                    className="input-field"
+                    placeholder="0"
+                    value={item.treatmentFee}
+                    onChange={e => handleTreatmentRowChange(idx, 'treatmentFee', e.target.value)}
                   />
                 </div>
                 <div className="input-group">
                   <label style={{ fontSize: '0.75rem' }}>Surgery Fee (₹)</label>
-                  <input 
-                    type="number" 
-                    className="input-field" 
-                    placeholder="0" 
-                    value={item.surgeryFee} 
-                    onChange={e => handleTreatmentRowChange(idx, 'surgeryFee', e.target.value)} 
+                  <input
+                    type="number"
+                    className="input-field"
+                    placeholder="0"
+                    value={item.surgeryFee}
+                    onChange={e => handleTreatmentRowChange(idx, 'surgeryFee', e.target.value)}
                   />
                 </div>
                 <div className="input-group">
                   <label style={{ fontSize: '0.75rem' }}>Consultation Fee (₹)</label>
-                  <input 
-                    type="number" 
-                    className="input-field" 
-                    placeholder="0" 
-                    value={item.consultationFee} 
-                    onChange={e => handleTreatmentRowChange(idx, 'consultationFee', e.target.value)} 
+                  <input
+                    type="number"
+                    className="input-field"
+                    placeholder="0"
+                    value={item.consultationFee}
+                    onChange={e => handleTreatmentRowChange(idx, 'consultationFee', e.target.value)}
                   />
                 </div>
               </div>
 
               <div className="input-group" style={{ marginTop: '8px' }}>
                 <label style={{ fontSize: '0.75rem' }}>Treatment Notes</label>
-                <input 
-                  type="text" 
-                  className="input-field" 
-                  placeholder="Notes..." 
-                  value={item.notes} 
-                  onChange={e => handleTreatmentRowChange(idx, 'notes', e.target.value)} 
+                <input
+                  type="text"
+                  className="input-field"
+                  placeholder="Notes..."
+                  value={item.notes}
+                  onChange={e => handleTreatmentRowChange(idx, 'notes', e.target.value)}
                 />
               </div>
 
@@ -2352,23 +2377,23 @@ export default function PatientProfile({ params }) {
                 <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'block', marginBottom: '8px' }}>
                   📦 Materials Consumption Deduction:
                 </span>
-                
+
                 {item.materials && item.materials.length > 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '10px' }}>
                     {item.materials.map(mat => (
                       <div key={mat.itemId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem' }}>
                         <span>🔹 {mat.itemName}</span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <input 
-                            type="number" 
-                            className="input-field" 
-                            value={mat.quantity} 
-                            onChange={e => handleMaterialQtyChange(idx, mat.itemId, e.target.value)} 
+                          <input
+                            type="number"
+                            className="input-field"
+                            value={mat.quantity}
+                            onChange={e => handleMaterialQtyChange(idx, mat.itemId, e.target.value)}
                             style={{ width: '50px', padding: '2px 6px', margin: 0, fontSize: '0.8rem', textAlign: 'center' }}
                             min="1"
                           />
-                          <button 
-                            type="button" 
+                          <button
+                            type="button"
                             onClick={() => handleRemoveMaterialFromRow(idx, mat.itemId)}
                             style={{ background: 'none', border: 'none', color: 'var(--color-danger)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 'bold' }}
                           >
@@ -2385,8 +2410,8 @@ export default function PatientProfile({ params }) {
                 )}
 
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <select 
-                    className="input-field" 
+                  <select
+                    className="input-field"
                     onChange={e => {
                       if (e.target.value) {
                         handleAddMaterialToRow(idx, e.target.value);
@@ -2419,11 +2444,11 @@ export default function PatientProfile({ params }) {
         {/* Follow-up Required Section */}
         <div style={{ background: 'rgba(255,255,255,0.03)', padding: '16px', borderRadius: '12px', border: '1px solid var(--color-border)', marginTop: '16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: followupRequired ? '12px' : '0' }}>
-            <input 
-              type="checkbox" 
-              id="followupRequired" 
-              checked={followupRequired} 
-              onChange={e => setFollowupRequired(e.target.checked)} 
+            <input
+              type="checkbox"
+              id="followupRequired"
+              checked={followupRequired}
+              onChange={e => setFollowupRequired(e.target.checked)}
               style={{ width: '16px', height: '16px', cursor: 'pointer' }}
             />
             <label htmlFor="followupRequired" style={{ fontWeight: 600, fontSize: '0.875rem', cursor: 'pointer', margin: 0 }}>Follow-up Required?</label>
@@ -2434,19 +2459,19 @@ export default function PatientProfile({ params }) {
               <div className="grid-2" style={{ gap: '12px', marginBottom: '12px' }}>
                 <div className="input-group" style={{ marginBottom: 0 }}>
                   <label style={{ fontSize: '0.75rem' }}>Follow-up Date *</label>
-                  <input 
-                    type="date" 
-                    className="input-field" 
-                    value={followupDate} 
-                    onChange={e => setFollowupDate(e.target.value)} 
-                    required 
+                  <input
+                    type="date"
+                    className="input-field"
+                    value={followupDate}
+                    onChange={e => setFollowupDate(e.target.value)}
+                    required
                   />
                 </div>
                 <div className="input-group" style={{ marginBottom: 0 }}>
                   <label style={{ fontSize: '0.75rem' }}>Follow-up Type *</label>
-                  <select 
-                    className="input-field" 
-                    value={followupType} 
+                  <select
+                    className="input-field"
+                    value={followupType}
                     onChange={e => setFollowupType(e.target.value)}
                   >
                     <option value="Routine Checkup">Routine Checkup</option>
@@ -2459,12 +2484,12 @@ export default function PatientProfile({ params }) {
               </div>
               <div className="input-group" style={{ marginBottom: 0 }}>
                 <label style={{ fontSize: '0.75rem' }}>Follow-up Notes</label>
-                <textarea 
-                  className="input-field" 
-                  placeholder="Enter specific instructions or notes for the follow-up..." 
-                  rows={2} 
-                  value={followupNotes} 
-                  onChange={e => setFollowupNotes(e.target.value)} 
+                <textarea
+                  className="input-field"
+                  placeholder="Enter specific instructions or notes for the follow-up..."
+                  rows={2}
+                  value={followupNotes}
+                  onChange={e => setFollowupNotes(e.target.value)}
                 />
               </div>
             </div>
@@ -2503,16 +2528,16 @@ export default function PatientProfile({ params }) {
       }>
         <div className="input-group">
           <label>Treatment Name / Description</label>
-          <input type="text" className="input-field" placeholder="e.g. Scaling" value={editTreatFormData.description} onChange={e => setEditTreatFormData({...editTreatFormData, description: e.target.value})} />
+          <input type="text" className="input-field" placeholder="e.g. Scaling" value={editTreatFormData.description} onChange={e => setEditTreatFormData({ ...editTreatFormData, description: e.target.value })} />
         </div>
         <div className="grid-2">
           <div className="input-group">
             <label>Dentist</label>
-            <input type="text" className="input-field" value={editTreatFormData.dentist} onChange={e => setEditTreatFormData({...editTreatFormData, dentist: e.target.value})} />
+            <input type="text" className="input-field" value={editTreatFormData.dentist} onChange={e => setEditTreatFormData({ ...editTreatFormData, dentist: e.target.value })} />
           </div>
           <div className="input-group">
             <label>Date</label>
-            <input type="date" className="input-field" value={editTreatFormData.date} onChange={e => setEditTreatFormData({...editTreatFormData, date: e.target.value})} />
+            <input type="date" className="input-field" value={editTreatFormData.date} onChange={e => setEditTreatFormData({ ...editTreatFormData, date: e.target.value })} />
           </div>
         </div>
         <div style={{ background: 'rgba(255,255,255,0.05)', padding: '16px', borderRadius: '12px', border: '1px solid var(--color-border)' }}>
@@ -2520,15 +2545,15 @@ export default function PatientProfile({ params }) {
           <div className="grid-3">
             <div className="input-group">
               <label style={{ fontSize: '0.75rem' }}>Treatment Fee</label>
-              <input type="number" className="input-field" value={editTreatFormData.treatmentFee} onChange={e => setEditTreatFormData({...editTreatFormData, treatmentFee: e.target.value})} />
+              <input type="number" className="input-field" value={editTreatFormData.treatmentFee} onChange={e => setEditTreatFormData({ ...editTreatFormData, treatmentFee: e.target.value })} />
             </div>
             <div className="input-group">
               <label style={{ fontSize: '0.75rem' }}>Surgery Fee</label>
-              <input type="number" className="input-field" value={editTreatFormData.surgeryFee} onChange={e => setEditTreatFormData({...editTreatFormData, surgeryFee: e.target.value})} />
+              <input type="number" className="input-field" value={editTreatFormData.surgeryFee} onChange={e => setEditTreatFormData({ ...editTreatFormData, surgeryFee: e.target.value })} />
             </div>
             <div className="input-group">
               <label style={{ fontSize: '0.75rem' }}>Consultation Fee</label>
-              <input type="number" className="input-field" value={editTreatFormData.consultationFee} onChange={e => setEditTreatFormData({...editTreatFormData, consultationFee: e.target.value})} />
+              <input type="number" className="input-field" value={editTreatFormData.consultationFee} onChange={e => setEditTreatFormData({ ...editTreatFormData, consultationFee: e.target.value })} />
             </div>
           </div>
           <div style={{ marginTop: '12px', textAlign: 'right', fontWeight: 700, color: 'var(--color-accent)' }}>
@@ -2537,7 +2562,7 @@ export default function PatientProfile({ params }) {
         </div>
         <div className="input-group" style={{ marginTop: '12px' }}>
           <label>Clinical Notes (Optional)</label>
-          <textarea className="input-field" placeholder="Add diagnosis details or notes..." rows={3} value={editTreatFormData.notes} onChange={e => setEditTreatFormData({...editTreatFormData, notes: e.target.value})} />
+          <textarea className="input-field" placeholder="Add diagnosis details or notes..." rows={3} value={editTreatFormData.notes} onChange={e => setEditTreatFormData({ ...editTreatFormData, notes: e.target.value })} />
         </div>
       </Modal>
 
@@ -2583,10 +2608,10 @@ export default function PatientProfile({ params }) {
       </Modal>
 
       {/* Billing Breakdown Modal */}
-      <Modal 
-        isOpen={showBillingModal} 
-        onClose={() => setShowBillingModal(false)} 
-        title="Patient Accounts Receivable & Ledger" 
+      <Modal
+        isOpen={showBillingModal}
+        onClose={() => setShowBillingModal(false)}
+        title="Patient Accounts Receivable & Ledger"
         footer={
           <div className="flex-between" style={{ width: '100%' }}>
             <div style={{ display: 'flex', gap: '8px' }}>
@@ -2599,7 +2624,7 @@ export default function PatientProfile({ params }) {
       >
         {/* Tab Selection */}
         <div className="tab-container" style={{ display: 'flex', borderBottom: '1px solid var(--color-border)', marginBottom: '16px', gap: '8px' }}>
-          <button 
+          <button
             className={`tab-btn ${arActiveTab === 'summary' ? 'active' : ''}`}
             onClick={() => setArActiveTab('summary')}
             style={{
@@ -2616,7 +2641,7 @@ export default function PatientProfile({ params }) {
           >
             AR Summary
           </button>
-          <button 
+          <button
             className={`tab-btn ${arActiveTab === 'ledger' ? 'active' : ''}`}
             onClick={() => setArActiveTab('ledger')}
             style={{
@@ -2633,7 +2658,7 @@ export default function PatientProfile({ params }) {
           >
             Patient Ledger
           </button>
-          <button 
+          <button
             className={`tab-btn ${arActiveTab === 'payments' ? 'active' : ''}`}
             onClick={() => setArActiveTab('payments')}
             style={{
@@ -2662,16 +2687,16 @@ export default function PatientProfile({ params }) {
                 <div className="input-group" style={{ marginBottom: 0 }}>
                   <label style={{ fontSize: '0.75rem', marginBottom: '4px' }}>Payment Due Date</label>
                   <div style={{ display: 'flex', gap: '8px' }}>
-                    <input 
-                      type="date" 
-                      className="input-field" 
-                      value={dueDateInput} 
-                      onChange={e => setDueDateInput(e.target.value)} 
-                      style={{ padding: '8px 12px', fontSize: '0.85rem', flex: 1 }} 
+                    <input
+                      type="date"
+                      className="input-field"
+                      value={dueDateInput}
+                      onChange={e => setDueDateInput(e.target.value)}
+                      style={{ padding: '8px 12px', fontSize: '0.85rem', flex: 1 }}
                     />
-                    <button 
-                      className="btn btn-secondary btn-sm" 
-                      onClick={handleSaveDueDate} 
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleSaveDueDate}
                       disabled={isSavingDueDate}
                       style={{ height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                     >
@@ -2682,22 +2707,22 @@ export default function PatientProfile({ params }) {
                 <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
                   <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginBottom: '4px' }}>Account Status & Days</div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span className="badge" style={{ 
-                      fontSize: '0.75rem', 
-                      padding: '4px 10px', 
-                      background: statusBadgeBg, 
-                      color: statusBadgeColor, 
-                      border: 'none', 
-                      borderRadius: '6px', 
-                      fontWeight: 'bold' 
+                    <span className="badge" style={{
+                      fontSize: '0.75rem',
+                      padding: '4px 10px',
+                      background: statusBadgeBg,
+                      color: statusBadgeColor,
+                      border: 'none',
+                      borderRadius: '6px',
+                      fontWeight: 'bold'
                     }}>
                       {paymentStatus}
                     </span>
-                    <span style={{ 
-                      fontSize: '0.85rem', 
+                    <span style={{
+                      fontSize: '0.85rem',
                       fontWeight: '500',
-                      color: dueStatus.type === 'danger' ? 'var(--color-danger)' : 
-                             dueStatus.type === 'warning' ? 'var(--color-warning)' : 'var(--color-success)'
+                      color: dueStatus.type === 'danger' ? 'var(--color-danger)' :
+                        dueStatus.type === 'warning' ? 'var(--color-warning)' : 'var(--color-success)'
                     }}>
                       {dueStatus.text}
                     </span>
@@ -2734,9 +2759,9 @@ export default function PatientProfile({ params }) {
                 </div>
               </div>
               {(filterStartDate || filterEndDate || filterDentist) && (
-                <button 
-                  className="btn btn-ghost btn-sm" 
-                  onClick={() => { setFilterStartDate(''); setFilterEndDate(''); setFilterDentist(''); }} 
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => { setFilterStartDate(''); setFilterEndDate(''); setFilterDentist(''); }}
                   style={{ marginTop: '8px', padding: '4px 0', fontSize: '0.8rem' }}
                 >
                   Reset Filters
@@ -2799,8 +2824,8 @@ export default function PatientProfile({ params }) {
                         if (t.description && t.description.startsWith('{')) {
                           parsed = JSON.parse(t.description);
                         }
-                      } catch(e) {}
-                      
+                      } catch (e) { }
+
                       const name = parsed.name || parsed.description || t.description;
 
                       return (
@@ -2853,8 +2878,8 @@ export default function PatientProfile({ params }) {
                         <td style={{ fontWeight: 500 }}>{item.date}</td>
                         <td>{item.description}</td>
                         <td>
-                          <span className="badge" style={{ 
-                            background: item.type === 'Charge' ? 'rgba(59, 130, 246, 0.1)' : 'rgba(16, 185, 129, 0.1)', 
+                          <span className="badge" style={{
+                            background: item.type === 'Charge' ? 'rgba(59, 130, 246, 0.1)' : 'rgba(16, 185, 129, 0.1)',
                             color: item.type === 'Charge' ? 'var(--color-accent)' : 'var(--color-success)',
                             border: 'none',
                             fontSize: '0.7rem',
@@ -2934,17 +2959,17 @@ export default function PatientProfile({ params }) {
                         <td>{pay.notes || '-'}</td>
                         <td>
                           <div style={{ display: 'flex', gap: '8px' }}>
-                            <a 
-                              href={`/api/patients/${id}/payments/${pay.id}/receipt-pdf`} 
-                              target="_blank" 
-                              rel="noreferrer" 
-                              className="badge" 
+                            <a
+                              href={`/api/patients/${id}/payments/${pay.id}/receipt-pdf`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="badge"
                               style={{ cursor: 'pointer', textDecoration: 'none', background: 'rgba(16, 185, 129, 0.1)', color: 'var(--color-success)', border: 'none' }}
                             >
                               🖨️ Receipt
                             </a>
-                            <button 
-                              className="badge" 
+                            <button
+                              className="badge"
                               style={{ cursor: 'pointer', border: 'none', background: 'rgba(245, 158, 11, 0.1)', color: 'var(--color-warning)' }}
                               onClick={() => {
                                 setSelectedPayment(pay);
@@ -2960,8 +2985,8 @@ export default function PatientProfile({ params }) {
                             >
                               ✏️ Edit
                             </button>
-                            <button 
-                              className="badge" 
+                            <button
+                              className="badge"
                               style={{ cursor: 'pointer', border: 'none', background: 'var(--color-danger-light)', color: 'var(--color-danger)' }}
                               onClick={() => handleDeletePayment(pay.id)}
                             >
@@ -2984,10 +3009,10 @@ export default function PatientProfile({ params }) {
       </Modal>
 
       {/* Medical Notes Modal */}
-      <Modal 
-        isOpen={showNotesModal} 
-        onClose={() => { setShowNotesModal(false); setMedicalNotesText(patient.medicalHistory || ''); }} 
-        title="Medical Notes History / Editor" 
+      <Modal
+        isOpen={showNotesModal}
+        onClose={() => { setShowNotesModal(false); setMedicalNotesText(patient.medicalHistory || ''); }}
+        title="Medical Notes History / Editor"
         footer={
           <>
             <button className="btn btn-secondary btn-sm" onClick={() => { setShowNotesModal(false); setMedicalNotesText(patient.medicalHistory || ''); }} disabled={isNotesSaving}>Cancel</button>
@@ -3000,11 +3025,11 @@ export default function PatientProfile({ params }) {
           <p style={{ fontSize: '0.8rem', color: 'var(--color-text-tertiary)', marginBottom: '8px' }}>
             Note: Updating these notes will instantly refresh the patient&apos;s card file, profile dashboard, and audit histories.
           </p>
-          <textarea 
-            className="input-field" 
-            placeholder="Allergies, conditions, medications..." 
-            rows={8} 
-            value={medicalNotesText} 
+          <textarea
+            className="input-field"
+            placeholder="Allergies, conditions, medications..."
+            rows={8}
+            value={medicalNotesText}
             onChange={e => setMedicalNotesText(e.target.value)}
             disabled={isNotesSaving}
             style={{ fontSize: '0.9rem', lineHeight: '1.4' }}
@@ -3013,10 +3038,10 @@ export default function PatientProfile({ params }) {
       </Modal>
 
       {/* Record Payment Modal */}
-      <Modal 
-        isOpen={showRecordPaymentModal} 
-        onClose={() => { setShowRecordPaymentModal(false); setPaymentErrorMsg(''); }} 
-        title="Record New Payment" 
+      <Modal
+        isOpen={showRecordPaymentModal}
+        onClose={() => { setShowRecordPaymentModal(false); setPaymentErrorMsg(''); }}
+        title="Record New Payment"
         footer={
           <>
             <button className="btn btn-secondary btn-sm" onClick={() => { setShowRecordPaymentModal(false); setPaymentErrorMsg(''); }} disabled={isPaymentSaving}>Cancel</button>
@@ -3032,16 +3057,16 @@ export default function PatientProfile({ params }) {
         <div className="grid-2">
           <div className="input-group">
             <label>Payment Date</label>
-            <input type="date" className="input-field" value={paymentFormData.paymentDate} onChange={e => setPaymentFormData({...paymentFormData, paymentDate: e.target.value})} />
+            <input type="date" className="input-field" value={paymentFormData.paymentDate} onChange={e => setPaymentFormData({ ...paymentFormData, paymentDate: e.target.value })} />
           </div>
           <div className="input-group">
             <label>Amount (₹) *</label>
-            <input type="number" step="0.01" placeholder="e.g. 5000" className="input-field" value={paymentFormData.amount} onChange={e => setPaymentFormData({...paymentFormData, amount: e.target.value})} />
+            <input type="number" step="0.01" placeholder="e.g. 5000" className="input-field" value={paymentFormData.amount} onChange={e => setPaymentFormData({ ...paymentFormData, amount: e.target.value })} />
           </div>
         </div>
         <div className="input-group">
           <label>Payment Method *</label>
-          <select className="input-field" value={paymentFormData.paymentMethod} onChange={e => setPaymentFormData({...paymentFormData, paymentMethod: e.target.value})}>
+          <select className="input-field" value={paymentFormData.paymentMethod} onChange={e => setPaymentFormData({ ...paymentFormData, paymentMethod: e.target.value })}>
             <option value="Cash">Cash</option>
             <option value="UPI">UPI</option>
             <option value="Credit Card">Credit Card</option>
@@ -3054,19 +3079,19 @@ export default function PatientProfile({ params }) {
         </div>
         <div className="input-group">
           <label>Reference Number (Optional)</label>
-          <input type="text" placeholder="e.g. TXN12345678" className="input-field" value={paymentFormData.referenceNumber} onChange={e => setPaymentFormData({...paymentFormData, referenceNumber: e.target.value})} />
+          <input type="text" placeholder="e.g. TXN12345678" className="input-field" value={paymentFormData.referenceNumber} onChange={e => setPaymentFormData({ ...paymentFormData, referenceNumber: e.target.value })} />
         </div>
         <div className="input-group">
           <label>Notes (Optional)</label>
-          <textarea className="input-field" placeholder="Any payment remarks..." rows={2} value={paymentFormData.notes} onChange={e => setPaymentFormData({...paymentFormData, notes: e.target.value})} />
+          <textarea className="input-field" placeholder="Any payment remarks..." rows={2} value={paymentFormData.notes} onChange={e => setPaymentFormData({ ...paymentFormData, notes: e.target.value })} />
         </div>
       </Modal>
 
       {/* Edit Payment Modal */}
-      <Modal 
-        isOpen={showEditPaymentModal} 
-        onClose={() => { setShowEditPaymentModal(false); setPaymentErrorMsg(''); setSelectedPayment(null); }} 
-        title="Edit Payment Record" 
+      <Modal
+        isOpen={showEditPaymentModal}
+        onClose={() => { setShowEditPaymentModal(false); setPaymentErrorMsg(''); setSelectedPayment(null); }}
+        title="Edit Payment Record"
         footer={
           <>
             <button className="btn btn-secondary btn-sm" onClick={() => { setShowEditPaymentModal(false); setPaymentErrorMsg(''); setSelectedPayment(null); }} disabled={isPaymentSaving}>Cancel</button>
@@ -3082,16 +3107,16 @@ export default function PatientProfile({ params }) {
         <div className="grid-2">
           <div className="input-group">
             <label>Payment Date</label>
-            <input type="date" className="input-field" value={paymentFormData.paymentDate} onChange={e => setPaymentFormData({...paymentFormData, paymentDate: e.target.value})} />
+            <input type="date" className="input-field" value={paymentFormData.paymentDate} onChange={e => setPaymentFormData({ ...paymentFormData, paymentDate: e.target.value })} />
           </div>
           <div className="input-group">
             <label>Amount (₹) *</label>
-            <input type="number" step="0.01" placeholder="e.g. 5000" className="input-field" value={paymentFormData.amount} onChange={e => setPaymentFormData({...paymentFormData, amount: e.target.value})} />
+            <input type="number" step="0.01" placeholder="e.g. 5000" className="input-field" value={paymentFormData.amount} onChange={e => setPaymentFormData({ ...paymentFormData, amount: e.target.value })} />
           </div>
         </div>
         <div className="input-group">
           <label>Payment Method *</label>
-          <select className="input-field" value={paymentFormData.paymentMethod} onChange={e => setPaymentFormData({...paymentFormData, paymentMethod: e.target.value})}>
+          <select className="input-field" value={paymentFormData.paymentMethod} onChange={e => setPaymentFormData({ ...paymentFormData, paymentMethod: e.target.value })}>
             <option value="Cash">Cash</option>
             <option value="UPI">UPI</option>
             <option value="Credit Card">Credit Card</option>
@@ -3104,19 +3129,19 @@ export default function PatientProfile({ params }) {
         </div>
         <div className="input-group">
           <label>Reference Number (Optional)</label>
-          <input type="text" placeholder="e.g. TXN12345678" className="input-field" value={paymentFormData.referenceNumber} onChange={e => setPaymentFormData({...paymentFormData, referenceNumber: e.target.value})} />
+          <input type="text" placeholder="e.g. TXN12345678" className="input-field" value={paymentFormData.referenceNumber} onChange={e => setPaymentFormData({ ...paymentFormData, referenceNumber: e.target.value })} />
         </div>
         <div className="input-group">
           <label>Notes (Optional)</label>
-          <textarea className="input-field" placeholder="Any payment remarks..." rows={2} value={paymentFormData.notes} onChange={e => setPaymentFormData({...paymentFormData, notes: e.target.value})} />
+          <textarea className="input-field" placeholder="Any payment remarks..." rows={2} value={paymentFormData.notes} onChange={e => setPaymentFormData({ ...paymentFormData, notes: e.target.value })} />
         </div>
       </Modal>
 
       {/* Fullscreen Image Preview Modal */}
       {previewRecord && (
-        <Modal 
-          isOpen={!!previewRecord} 
-          onClose={() => { setPreviewRecord(null); setZoomScale(1); }} 
+        <Modal
+          isOpen={!!previewRecord}
+          onClose={() => { setPreviewRecord(null); setZoomScale(1); }}
           title={`Clinical Record: ${previewRecord.file_name}`}
           footer={
             <div className="flex-between" style={{ width: '100%' }}>
@@ -3135,16 +3160,16 @@ export default function PatientProfile({ params }) {
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
             <div style={{ width: '100%', maxHeight: '60vh', display: 'flex', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', background: '#000', borderRadius: '8px', border: '1px solid var(--color-border)' }}>
               <div style={{ transform: `scale(${zoomScale})`, transition: 'transform 0.2s ease', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-                <img 
-                  src={previewRecord.file_url} 
-                  alt={previewRecord.file_name} 
-                  style={{ maxWidth: '100%', maxHeight: '60vh', objectFit: 'contain' }} 
+                <img
+                  src={previewRecord.file_url}
+                  alt={previewRecord.file_name}
+                  style={{ maxWidth: '100%', maxHeight: '60vh', objectFit: 'contain' }}
                 />
               </div>
             </div>
             <div style={{ width: '100%', fontSize: '0.85rem' }}>
               <div className="flex-between" style={{ borderBottom: '1px solid var(--color-border)', paddingBottom: '8px', marginBottom: '8px' }}>
-                <span className="badge" style={{ 
+                <span className="badge" style={{
                   background: 'rgba(59, 130, 246, 0.15)',
                   color: 'var(--color-accent)',
                   border: 'none',

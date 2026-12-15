@@ -2,6 +2,7 @@ import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { requireModulePermission } from '@/lib/api-auth';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 function calculateAge(dobString) {
   if (!dobString) return null;
@@ -23,24 +24,56 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const showBin = searchParams.get('bin') === 'true';
-    const search = searchParams.get('search');
+    const search = searchParams.get('search')?.trim() || '';
     const compact = searchParams.get('compact') === 'true';
+    const withMeta = searchParams.get('withMeta') === 'true';
+    const pageParam = parseInt(searchParams.get('page') || '1', 10);
+    const limitParam = parseInt(searchParams.get('limit') || '0', 10);
+
     const cols = compact
       ? 'id, name, phone, email, age, gender, created_at'
       : 'id, name, phone, email, age, address, medical_history, is_deleted, created_at, gender';
 
     const supabase = getServerDB();
 
-    if (search && search.trim()) {
-      const q = search.trim();
-      const limitParam = parseInt(searchParams.get('limit') || '100', 10);
-      const safeLimit = Math.min(Math.max(Number.isFinite(limitParam) ? limitParam : 100, 1), 100);
+    if (withMeta) {
+      const safeLimit = Math.min(Math.max(Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 24, 1), 100);
+      const safePage = Math.max(Number.isFinite(pageParam) ? pageParam : 1, 1);
+      const from = (safePage - 1) * safeLimit;
+      const to = from + safeLimit - 1;
+
+      let query = supabase
+        .from('patients')
+        .select(cols, { count: 'exact' })
+        .eq('is_deleted', showBin ? 1 : 0);
+
+      if (search) {
+        query = query.or(`name.ilike.%${search}%,phone.ilike.%${search}%,email.ilike.%${search}%,id.ilike.%${search}%,gender.ilike.%${search}%`);
+      }
+
+      const { data, count, error } = await query
+        .order('name', { ascending: true })
+        .range(from, to);
+
+      if (error) throw error;
+      const total = count ?? (data?.length || 0);
+      return NextResponse.json({
+        items: data || [],
+        total,
+        page: safePage,
+        limit: safeLimit,
+        totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+      });
+    }
+
+    if (search) {
+      const safeLimit = Math.min(Math.max(Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 100, 1), 100);
 
       const { data, error } = await supabase
         .from('patients')
         .select(cols)
         .eq('is_deleted', showBin ? 1 : 0)
-        .or(`name.ilike.%${q}%,phone.ilike.%${q}%,email.ilike.%${q}%,id.ilike.%${q}%`)
+        .or(`name.ilike.%${search}%,phone.ilike.%${search}%,email.ilike.%${search}%,id.ilike.%${search}%`)
         .order('name', { ascending: true })
         .limit(safeLimit);
 
@@ -48,7 +81,6 @@ export async function GET(request) {
       return NextResponse.json(data || []);
     }
 
-    const limitParam = parseInt(searchParams.get('limit') || '0', 10);
     if (Number.isFinite(limitParam) && limitParam > 0) {
       const safeLimit = Math.min(limitParam, 100);
       const { data, error } = await supabase
@@ -132,6 +164,7 @@ export async function POST(request) {
       medicalHistory: data[0].medical_history
     };
 
+    invalidateClinicCache();
     return NextResponse.json(patient, { status: 201 });
   } catch (error) {
     console.error('[Patients:POST] Error:', error);

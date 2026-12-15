@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import Modal from '../../components/Modal';
 import PatientPicker from '../../components/PatientPicker';
 import { 
@@ -85,8 +85,40 @@ export default function AppointmentsPage() {
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
+  const year = currentDate.getFullYear();
+  const monthIdx = currentDate.getMonth();
+  const rangeStart = useMemo(() => {
+    const d = new Date(year, monthIdx, -6);
+    return d.toISOString().split('T')[0];
+  }, [year, monthIdx]);
+  const rangeEnd = useMemo(() => {
+    const d = new Date(year, monthIdx + 1, 7);
+    return d.toISOString().split('T')[0];
+  }, [year, monthIdx]);
+
+  const fetchAppointments = useCallback(async (signal) => {
+    try {
+      const res = await fetch(
+        `/api/appointments?startDate=${encodeURIComponent(rangeStart)}&endDate=${encodeURIComponent(rangeEnd)}&limit=300`,
+        { signal }
+      );
+      const data = await res.json();
+      setAppointments(Array.isArray(data) ? data : []);
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        console.error('Failed to fetch appointments:', error);
+        setAppointments([]);
+      }
+    }
+  }, [rangeStart, rangeEnd]);
+
   useEffect(() => {
-    fetchAppointments();
+    const controller = new AbortController();
+    fetchAppointments(controller.signal);
+    return () => controller.abort();
+  }, [fetchAppointments]);
+
+  useEffect(() => {
     fetchFollowups();
 
     if (typeof window !== 'undefined') {
@@ -105,28 +137,6 @@ export default function AppointmentsPage() {
       }
     }
   }, []);
-
-  async function fetchAppointments() {
-    try {
-      const res = await fetch('/api/appointments');
-      const data = await res.json();
-      setAppointments(Array.isArray(data) ? data : []);
-    } catch (error) {
-      console.error('Failed to fetch appointments:', error);
-      setAppointments([]);
-    }
-  }
-
-  async function fetchPatients() {
-    try {
-      const res = await fetch('/api/patients');
-      const data = await res.json();
-      setPatients(Array.isArray(data) ? data : []);
-    } catch (error) {
-      console.error('Failed to fetch patients:', error);
-      setPatients([]);
-    }
-  }
 
   async function fetchFollowups() {
     try {
@@ -330,8 +340,7 @@ export default function AppointmentsPage() {
     setCustomTestMessage(UNICODE_TEST_MESSAGES[key] || '');
   };
 
-  const year = currentDate.getFullYear();
-  const month = currentDate.getMonth();
+  const month = monthIdx;
 
   const monthCells = useMemo(() => getMonthData(year, month), [year, month]);
 

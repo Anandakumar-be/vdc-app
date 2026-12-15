@@ -2,6 +2,7 @@ import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { requireModulePermission } from '@/lib/api-auth';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 export async function PUT(request, { params }) {
   try {
@@ -112,6 +113,7 @@ export async function PUT(request, { params }) {
       }
     ]);
 
+    invalidateClinicCache();
     return NextResponse.json(updated[0]);
   } catch (error) {
     console.error('[Payments:PUT] Error:', error);
@@ -157,6 +159,7 @@ export async function DELETE(request, { params }) {
       }
     ]);
 
+    invalidateClinicCache();
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('[Payments:DELETE] Error:', error);

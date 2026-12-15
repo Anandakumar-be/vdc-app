@@ -11,6 +11,7 @@ import {
   detectPatientContradictions,
   validateReceiptItems,
 } from '@/lib/document-helpers';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 export async function GET(request) {
   try {
@@ -150,6 +151,10 @@ export async function POST(request) {
       user,
       pdfBuffer,
     });
+
+    if (!result.deduplicated) {
+      invalidateClinicCache();
+    }
 
     return NextResponse.json(result, { status: result.deduplicated ? 200 : 201 });
   } catch (error) {

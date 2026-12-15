@@ -31,6 +31,23 @@ export default function RemindersHistory() {
       });
   }, [router]);
 
+  const [processing, setProcessing] = useState(false);
+
+  const handleProcessReminders = async () => {
+    if (processing) return;
+    setProcessing(true);
+    try {
+      await fetch('/api/reminders/process', { method: 'POST' });
+      const res = await fetch('/api/reminders/history');
+      const d = await res.json();
+      setLogs(Array.isArray(d) ? d : []);
+    } catch (err) {
+      console.error('Failed to process reminders:', err);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
   const filteredLogs = logs.filter(log => filter === 'all' ? true : log.status.toLowerCase() === filter);
 
   return (
@@ -44,8 +61,8 @@ export default function RemindersHistory() {
             <option value="failed">Failed</option>
             <option value="pending">Pending</option>
           </select>
-          <button className="btn btn-primary" onClick={() => fetch('/api/reminders/process', { method: 'POST' }).then(() => window.location.reload())}>
-            Run Reminders Now
+          <button className="btn btn-primary" onClick={handleProcessReminders} disabled={processing}>
+            {processing ? 'Processing...' : 'Run Reminders Now'}
           </button>
         </div>
       </header>

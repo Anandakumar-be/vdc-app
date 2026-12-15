@@ -1,8 +1,19 @@
 'use client';
 
 import { Suspense } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
-import DischargeDocumentWorkspace from '@/components/DischargeDocumentWorkspace';
+
+const DischargeDocumentWorkspace = dynamic(
+  () => import('@/components/DischargeDocumentWorkspace'),
+  {
+    loading: () => (
+      <div className="glass-card-flat" style={{ padding: '40px', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
+        Loading Discharge &amp; Receipt Generator...
+      </div>
+    ),
+  }
+);
 
 function DocumentsPageInner() {
   const searchParams = useSearchParams();

@@ -2,6 +2,7 @@ import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { requireModulePermission } from '@/lib/api-auth';
+import { invalidateClinicCache } from '@/lib/server-cache';
 
 export async function GET(request) {
   try {
@@ -10,19 +11,27 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const search = searchParams.get('search')?.trim();
+    const startDate = searchParams.get('startDate')?.trim();
+    const endDate = searchParams.get('endDate')?.trim();
     const limitParam = parseInt(searchParams.get('limit') || '0', 10);
 
     const supabase = getServerDB();
     let query = supabase
       .from('appointments')
-      .select('*')
+      .select('id, patient_id, patient_name, date, time, duration, type, status, notes, created_at')
       .order('date', { ascending: false });
 
+    if (startDate) {
+      query = query.gte('date', startDate);
+    }
+    if (endDate) {
+      query = query.lte('date', endDate);
+    }
     if (search) {
       query = query.or(`patient_name.ilike.%${search}%,notes.ilike.%${search}%,type.ilike.%${search}%`);
     }
     if (Number.isFinite(limitParam) && limitParam > 0) {
-      query = query.limit(Math.min(limitParam, 200));
+      query = query.limit(Math.min(limitParam, 300));
     }
 
     const { data: appointments, error } = await query;
@@ -75,6 +84,7 @@ export async function POST(request) {
       }
     ]);
     
+    invalidateClinicCache();
     return NextResponse.json(appointment, { status: 201 });
   } catch (error) {
     console.error('[Appointments:POST] Error:', error);

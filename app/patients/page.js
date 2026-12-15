@@ -1,8 +1,14 @@
 'use client';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import Modal from '../../components/Modal';
-import MedicalHistoryForm, { parseMedicalHistory } from '../../components/MedicalHistoryForm';
+import { parseMedicalHistory } from '../../components/MedicalHistoryForm';
+
+const MedicalHistoryForm = dynamic(() => import('../../components/MedicalHistoryForm'), {
+  ssr: false,
+  loading: () => <div style={{ padding: '16px', fontSize: '0.85rem', color: 'var(--color-text-secondary)' }}>Loading medical form...</div>,
+});
 
 function calculateAge(dobString) {
   if (!dobString) return '';
@@ -19,10 +25,14 @@ function calculateAge(dobString) {
 
 export default function PatientsPage() {
   const [patients, setPatients] = useState([]);
+  const [totalPatients, setTotalPatients] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 24;
+  const pageCacheRef = useRef(new Map());
 
   const [showModal, setShowModal] = useState(false);
   const [newPatient, setNewPatient] = useState({ 
@@ -40,28 +50,66 @@ export default function PatientsPage() {
   const [patientToDelete, setPatientToDelete] = useState(null);
   const [view, setView] = useState('list'); // 'list' or 'bin'
 
-  async function fetchPatients(isBin = false) {
+  // Debounce search and reset to page 1
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setCurrentPage(1);
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const fetchPatientsPage = useCallback(async (isBin, page, q, signal) => {
+    const cacheKey = `${isBin ? 'bin' : 'act'}:${page}:${q}`;
+    const cached = pageCacheRef.current.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 30000) {
+      setPatients(cached.items);
+      setTotalPatients(cached.total);
+      setTotalPages(cached.totalPages);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     try {
-      const res = await fetch(`/api/patients?compact=true${isBin ? '&bin=true' : ''}`);
+      const qs = new URLSearchParams({
+        withMeta: 'true',
+        page: String(page),
+        limit: String(pageSize),
+      });
+      if (isBin) qs.set('bin', 'true');
+      if (q) qs.set('search', q);
+
+      const res = await fetch(`/api/patients?${qs.toString()}`, { signal });
       const data = await res.json();
-      setPatients(Array.isArray(data) ? data : []);
+      if (Array.isArray(data)) {
+        setPatients(data);
+        setTotalPatients(data.length);
+        setTotalPages(1);
+      } else {
+        const items = Array.isArray(data.items) ? data.items : [];
+        const total = data.total ?? items.length;
+        const tPages = data.totalPages ?? 1;
+        pageCacheRef.current.set(cacheKey, { ts: Date.now(), items, total, totalPages: tPages });
+        setPatients(items);
+        setTotalPatients(total);
+        setTotalPages(tPages);
+      }
     } catch (error) {
-      console.error('Failed to fetch patients:', error);
-      setPatients([]);
+      if (error?.name !== 'AbortError') {
+        console.error('Failed to fetch patients:', error);
+        setPatients([]);
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    fetchPatients(view === 'bin');
-  }, [view]);
-
-  // Reset pagination on search
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [search]);
+    const controller = new AbortController();
+    fetchPatientsPage(view === 'bin', currentPage, debouncedSearch, controller.signal);
+    return () => controller.abort();
+  }, [view, currentPage, debouncedSearch, fetchPatientsPage]);
 
   async function handleDeletePatient() {
     if (!patientToDelete) return;
@@ -72,7 +120,9 @@ export default function PatientsPage() {
         method: 'DELETE'
       });
       if (res.ok) {
-        setPatients(patients.filter(p => p.id !== patientToDelete.id));
+        pageCacheRef.current.clear();
+        setPatients(prev => prev.filter(p => p.id !== patientToDelete.id));
+        setTotalPatients(prev => Math.max(0, prev - 1));
         setShowDeleteModal(false);
         setPatientToDelete(null);
       } else {
@@ -94,7 +144,9 @@ export default function PatientsPage() {
         method: 'POST'
       });
       if (res.ok) {
-        setPatients(patients.filter(p => p.id !== patientId));
+        pageCacheRef.current.clear();
+        setPatients(prev => prev.filter(p => p.id !== patientId));
+        setTotalPatients(prev => Math.max(0, prev - 1));
       }
     } catch (error) {
       console.error('Restore failed:', error);
@@ -147,7 +199,9 @@ export default function PatientsPage() {
       });
       if (res.ok) {
         const addedPatient = await res.json();
-        setPatients([addedPatient, ...patients]);
+        pageCacheRef.current.clear();
+        setPatients(prev => [addedPatient, ...prev].slice(0, pageSize));
+        setTotalPatients(prev => prev + 1);
         setShowModal(false);
         setNewPatient({ 
           name: '', 
@@ -171,23 +225,7 @@ export default function PatientsPage() {
     }
   }
 
-  const filtered = useMemo(() => {
-    const q = (search || '').toLowerCase().trim();
-    if (!q) return patients;
-    return patients.filter(p =>
-      (p.name || '').toLowerCase().includes(q) ||
-      (p.email || '').toLowerCase().includes(q) ||
-      String(p.phone || '').includes(q) ||
-      String(p.id || '').toLowerCase().includes(q) ||
-      (p.gender || '').toLowerCase().includes(q)
-    );
-  }, [patients, search]);
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const paginatedPatients = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filtered.slice(start, start + pageSize);
-  }, [filtered, currentPage]);
+  const paginatedPatients = patients;
 
   const colors = [
     'linear-gradient(135deg, #007aff, #5ac8fa)',
@@ -209,7 +247,7 @@ export default function PatientsPage() {
           <p className="page-subtitle">Manage your clinic&apos;s patient records and history</p>
         </div>
         <div style={{ display: 'flex', gap: 'var(--space-md)', flexWrap: 'wrap', alignItems: 'center' }}>
-          <button className={`btn ${view === 'bin' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setView(view === 'list' ? 'bin' : 'list')}>
+          <button className={`btn ${view === 'bin' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setCurrentPage(1); setView(view === 'list' ? 'bin' : 'list'); }}>
             {view === 'list' ? '🗑️ View Bin' : '⬅️ Back to List'}
           </button>
           <button className="btn btn-primary" onClick={() => setShowModal(true)} style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -228,9 +266,9 @@ export default function PatientsPage() {
             display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.5rem'
           }}>👤</div>
           <div>
-            <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>{patients.length}</div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>{totalPatients}</div>
             <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              {view === 'bin' ? 'Deleted Patients' : 'Active Patients'}
+              {view === 'bin' ? 'Deleted Patients' : debouncedSearch ? 'Matching Patients' : 'Active Patients'}
             </div>
           </div>
         </div>
@@ -255,10 +293,20 @@ export default function PatientsPage() {
 
       {/* Patients Display Grid */}
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '60px var(--space-md)', color: 'var(--color-text-secondary)' }}>
-          <div style={{ fontSize: '2.5rem', marginBottom: '12px', animation: 'spin 2s linear infinite' }}>⏳</div>
-          <div style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>Loading Patient Records...</div>
-          <p style={{ fontSize: '0.875rem' }}>Retrieving live database records from Supabase</p>
+        <div className="grid-3" style={{ gap: 'var(--space-md)' }}>
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="glass-card" style={{ height: '164px', opacity: 0.65 }}>
+              <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginBottom: '16px' }}>
+                <div style={{ width: 48, height: 48, borderRadius: 'var(--radius-lg)', background: 'var(--color-surface-secondary)' }} />
+                <div style={{ flex: 1 }}>
+                  <div style={{ height: 14, width: '65%', borderRadius: 6, background: 'var(--color-surface-secondary)', marginBottom: 8 }} />
+                  <div style={{ height: 11, width: '40%', borderRadius: 6, background: 'var(--color-surface-secondary)' }} />
+                </div>
+              </div>
+              <div style={{ height: 11, width: '50%', borderRadius: 6, background: 'var(--color-surface-secondary)', marginBottom: 8 }} />
+              <div style={{ height: 11, width: '70%', borderRadius: 6, background: 'var(--color-surface-secondary)' }} />
+            </div>
+          ))}
         </div>
       ) : (
         <>
@@ -353,10 +401,10 @@ export default function PatientsPage() {
           </div>
 
           {/* Pagination Navigation */}
-          {filtered.length > pageSize && (
-            <div className="flex-between" style={{ marginTop: 'var(--space-xl)', padding: '16px 20px', background: 'var(--color-bg-secondary)', borderRadius: 'var(--radius-lg)', border: '1px solid var(--color-border)' }}>
+          {totalPatients > pageSize && (
+            <div className="flex-between" style={{ marginTop: 'var(--space-xl)', padding: '16px 20px', background: 'var(--color-bg-secondary)', borderRadius: 'var(--radius-lg)', border: '1px solid var(--color-border)', flexWrap: 'wrap', gap: '12px' }}>
               <div style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
-                Showing <strong>{(currentPage - 1) * pageSize + 1}</strong> – <strong>{Math.min(currentPage * pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> patients
+                Showing <strong>{(currentPage - 1) * pageSize + 1}</strong> – <strong>{Math.min(currentPage * pageSize, totalPatients)}</strong> of <strong>{totalPatients}</strong> patients
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <button 
@@ -372,7 +420,7 @@ export default function PatientsPage() {
                 <button 
                   className="btn btn-secondary btn-sm" 
                   onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                  disabled={currentPage === totalPages}
+                  disabled={currentPage >= totalPages}
                 >
                   Next ➡️
                 </button>
@@ -380,7 +428,7 @@ export default function PatientsPage() {
             </div>
           )}
 
-          {filtered.length === 0 && (
+          {patients.length === 0 && (
             <div className="empty-state">
               <div className="empty-state-icon">{view === 'bin' ? '🗑️' : '🔍'}</div>
               <div className="empty-state-title">No patients found {view === 'bin' ? 'in bin' : ''}</div>
