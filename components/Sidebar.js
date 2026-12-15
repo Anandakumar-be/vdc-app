@@ -1,12 +1,13 @@
 'use client';
-import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useLocalUser } from '@/lib/useLocalUser';
 
 const allNavItems = [
   { label: 'Dashboard', href: '/', icon: '📊' },
   { label: 'Revenue', href: '/dashboard/revenue', icon: '💰' },
   { label: 'Patients', href: '/patients', icon: '👤' },
+  { label: 'Discharge & Receipts', href: '/documents', icon: '📄' },
   { label: 'Appointments', href: '/appointments', icon: '📅' },
   { label: 'Follow-Ups & Insights', href: '/reports/follow-ups', icon: '📈' },
   { label: 'Reminders History', href: '/reports/reminders', icon: '📱' },
@@ -20,21 +21,8 @@ const allNavItems = [
 
 export default function Sidebar({ isOpen, onClose }) {
   const pathname = usePathname();
-  const [userRole, setUserRole] = useState(null);
-
-  useEffect(() => {
-    const savedUser = localStorage.getItem('user');
-    if (savedUser) {
-      try {
-        const parsed = JSON.parse(savedUser);
-        if (parsed && parsed.role) {
-          setUserRole(parsed.role);
-        }
-      } catch (e) {
-        /* ignore corrupted user state */
-      }
-    }
-  }, []);
+  const user = useLocalUser();
+  const userRole = user?.role || null;
 
   const role = userRole ? String(userRole).toLowerCase().trim() : null;
 
@@ -44,17 +32,17 @@ export default function Sidebar({ isOpen, onClose }) {
       return true;
     }
 
-    if (role === 'receptionist') {
-      return ['Dashboard', 'Patients', 'Appointments', 'Follow-Ups & Insights', 'Notifications'].includes(item.label);
+    if (role === 'receptionist' || role === 'reception') {
+      return ['Dashboard', 'Patients', 'Discharge & Receipts', 'Appointments', 'Notifications'].includes(item.label);
     }
     if (role === 'dentist') {
-      return ['Dashboard', 'Patients', 'Appointments', 'Follow-Ups & Insights', 'Expenses', 'Notifications'].includes(item.label);
+      return ['Dashboard', 'Patients', 'Discharge & Receipts', 'Appointments', 'Inventory', 'Expenses', 'Notifications'].includes(item.label);
     }
     if (role === 'accountant') {
-      return ['Dashboard', 'Revenue', 'Patients', 'Outstanding Dues', 'Expenses', 'Notifications'].includes(item.label);
+      return ['Dashboard', 'Revenue', 'Patients', 'Discharge & Receipts', 'Outstanding Dues', 'Expenses', 'Notifications'].includes(item.label);
     }
     if (role === 'assistant') {
-      return ['Dashboard', 'Patients', 'Appointments', 'Notifications'].includes(item.label);
+      return ['Dashboard', 'Patients', 'Appointments', 'Inventory', 'Notifications'].includes(item.label);
     }
 
     // Default fallback so sidebar menu items never get hidden completely

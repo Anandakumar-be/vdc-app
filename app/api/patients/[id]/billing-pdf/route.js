@@ -1,9 +1,13 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { generateBillingReportPDF } from '@/lib/pdf';
+import { requireModulePermission } from '@/lib/api-auth';
 
 export async function GET(request, { params }) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'billing', 'view');
+    if (errorResponse) return errorResponse;
+
     const { id } = await params;
     
     // Parse query params for date filtering & dentist filtering
@@ -13,7 +17,7 @@ export async function GET(request, { params }) {
     const dentist = url.searchParams.get('dentist') || '';
     const download = url.searchParams.get('download') === 'true';
 
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     // Fetch patient data
     const { data: patient, error: patientError } = await supabase

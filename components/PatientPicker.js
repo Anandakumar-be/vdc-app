@@ -1,26 +1,58 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
 
-export default function PatientPicker({ patients = [], value, selectedName = '', onChange }) {
+export default function PatientPicker({ patients = [], value, selectedName = '', onChange, asyncSearch = false }) {
   const [search, setSearch] = useState('');
   const [isOpen, setIsOpen] = useState(false);
+  const [remotePatients, setRemotePatients] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
   const containerRef = useRef(null);
 
   const safePatients = Array.isArray(patients) ? patients : [];
-  const selectedPatient = safePatients.find(p => p && String(p.id) === String(value));
+  const useRemote = asyncSearch || safePatients.length === 0;
+  const pool = useRemote ? remotePatients : safePatients;
+  const selectedPatient = pool.find(p => p && String(p.id) === String(value)) || safePatients.find(p => p && String(p.id) === String(value));
   const displayName = selectedPatient ? (selectedPatient.name || 'Unnamed Patient') : (selectedName || (value ? 'Selected Patient' : ''));
   const displayPhone = selectedPatient ? (selectedPatient.phone || '') : '';
 
-  const filtered = safePatients.filter(p => {
-    if (!p) return false;
-    const q = (search || '').toLowerCase().trim();
-    if (!q) return true;
-    const nameMatch = (p.name || '').toLowerCase().includes(q);
-    const phoneMatch = String(p.phone || '').includes(q);
-    const emailMatch = (p.email || '').toLowerCase().includes(q);
-    const idMatch = String(p.id || '').toLowerCase().includes(q);
-    return nameMatch || phoneMatch || emailMatch || idMatch;
-  }).slice(0, 15);
+  useEffect(() => {
+    if (!useRemote || !isOpen) return;
+    const q = search.trim();
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsSearching(true);
+      try {
+        const url = q
+          ? `/api/patients?search=${encodeURIComponent(q)}&compact=true&limit=20`
+          : '/api/patients?compact=true&limit=25';
+        const res = await fetch(url, { signal: controller.signal });
+        const data = await res.json();
+        setRemotePatients(Array.isArray(data) ? data.slice(0, 25) : []);
+      } catch (err) {
+        if (err?.name !== 'AbortError') setRemotePatients([]);
+      } finally {
+        if (!controller.signal.aborted) setIsSearching(false);
+      }
+    }, q ? 180 : 0);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [useRemote, isOpen, search]);
+
+  const filtered = useRemote
+    ? remotePatients
+    : safePatients.filter(p => {
+        if (!p) return false;
+        const q = (search || '').toLowerCase().trim();
+        if (!q) return true;
+        const nameMatch = (p.name || '').toLowerCase().includes(q);
+        const phoneMatch = String(p.phone || '').includes(q);
+        const emailMatch = (p.email || '').toLowerCase().includes(q);
+        const idMatch = String(p.id || '').toLowerCase().includes(q);
+        return nameMatch || phoneMatch || emailMatch || idMatch;
+      }).slice(0, 15);
 
   useEffect(() => {
     function handleClickOutside(event) {
@@ -34,7 +66,7 @@ export default function PatientPicker({ patients = [], value, selectedName = '',
 
   const handleSelect = (patient) => {
     if (!patient) return;
-    onChange(patient.id, patient.name || 'Unnamed Patient');
+    onChange(patient.id, patient.name || 'Unnamed Patient', patient);
     setSearch('');
     setIsOpen(false);
   };
@@ -72,10 +104,12 @@ export default function PatientPicker({ patients = [], value, selectedName = '',
             />
           </div>
           <div className="picker-results">
-            {filtered.length > 0 ? (
-              filtered.map(p => (
+            {isSearching ? (
+              <div className="picker-no-results">Searching patients...</div>
+            ) : filtered.length > 0 ? (
+              filtered.map((p, idx) => (
                 <div 
-                  key={p.id || Math.random()} 
+                  key={p.id || `${p.name || 'patient'}-${idx}`} 
                   className={`picker-option ${p.id === value ? 'selected' : ''}`}
                   onClick={() => handleSelect(p)}
                 >

@@ -1,11 +1,12 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { useLocalUser } from '@/lib/useLocalUser';
 
 export default function RevenueDashboard() {
   const router = useRouter();
   const chartRef = useRef(null);
-  const [user, setUser] = useState(null);
+  const user = useLocalUser();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
 
@@ -18,7 +19,6 @@ export default function RevenueDashboard() {
         router.replace('/');
         return;
       }
-      setUser(parsed);
     } else {
       router.replace('/login');
       return;

@@ -1,9 +1,13 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/api-auth';
 
-export async function GET() {
+export async function GET(request) {
   try {
-    const supabase = getDB();
+    const { errorResponse } = requireAuth(request);
+    if (errorResponse) return errorResponse;
+
+    const supabase = getServerDB();
     const { data: notifications, error } = await supabase
       .from('notifications')
       .select('*')
@@ -46,7 +50,10 @@ export async function GET() {
 
 export async function PATCH(request) {
   try {
-    const supabase = getDB();
+    const { errorResponse } = requireAuth(request);
+    if (errorResponse) return errorResponse;
+
+    const supabase = getServerDB();
     const { id, read, all } = await request.json();
     
     if (all) {
@@ -63,7 +70,10 @@ export async function PATCH(request) {
 
 export async function DELETE(request) {
   try {
-    const supabase = getDB();
+    const { errorResponse } = requireAuth(request);
+    if (errorResponse) return errorResponse;
+
+    const supabase = getServerDB();
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const all = searchParams.get('all') === 'true';

@@ -24,6 +24,7 @@ export default function TopBar({ onMenuClick }) {
     }
     
     const fetchUnread = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetch('/api/notifications/unread-count')
         .then(res => res.json())
         .then(data => setUnreadCount((data && typeof data.count === 'number') ? data.count : 0))
@@ -31,7 +32,7 @@ export default function TopBar({ onMenuClick }) {
     };
 
     fetchUnread();
-    const interval = setInterval(fetchUnread, 15000);
+    const interval = setInterval(fetchUnread, 20000);
     return () => clearInterval(interval);
   }, []);
 
@@ -43,35 +44,38 @@ export default function TopBar({ onMenuClick }) {
       return;
     }
 
+    const controller = new AbortController();
     setIsSearching(true);
     const handler = setTimeout(async () => {
       try {
+        const q = searchQuery.trim();
         const [patientsRes, apptsRes] = await Promise.all([
-          fetch(`/api/patients?search=${encodeURIComponent(searchQuery.trim())}`).then(r => r.json()).catch(() => []),
-          fetch('/api/appointments').then(r => r.json()).catch(() => [])
+          fetch(`/api/patients?search=${encodeURIComponent(q)}&compact=true&limit=5`, { signal: controller.signal }).then(r => r.json()).catch(() => []),
+          fetch(`/api/appointments?search=${encodeURIComponent(q)}&limit=3`, { signal: controller.signal }).then(r => r.json()).catch(() => [])
         ]);
 
         const matchingPatients = Array.isArray(patientsRes) ? patientsRes.slice(0, 5) : [];
-        const q = searchQuery.toLowerCase().trim();
-        const matchingAppts = (Array.isArray(apptsRes) ? apptsRes : []).filter(a => {
-          const pName = (a.patient_name || a.patientName || '').toLowerCase();
-          const notes = (a.notes || '').toLowerCase();
-          const type = (a.type || '').toLowerCase();
-          return pName.includes(q) || notes.includes(q) || type.includes(q);
-        }).slice(0, 3);
+        const matchingAppts = Array.isArray(apptsRes) ? apptsRes.slice(0, 3) : [];
 
         setSearchResults({
           patients: matchingPatients,
           appointments: matchingAppts
         });
       } catch (err) {
-        console.error('[GlobalSearch] Error:', err);
+        if (err?.name !== 'AbortError') {
+          console.error('[GlobalSearch] Error:', err);
+        }
       } finally {
-        setIsSearching(false);
+        if (!controller.signal.aborted) {
+          setIsSearching(false);
+        }
       }
     }, 250);
 
-    return () => clearTimeout(handler);
+    return () => {
+      clearTimeout(handler);
+      controller.abort();
+    };
   }, [searchQuery]);
 
   // Click outside to dismiss search dropdown

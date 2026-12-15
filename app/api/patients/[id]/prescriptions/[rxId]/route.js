@@ -1,11 +1,15 @@
 import { NextResponse } from 'next/server';
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
+import { requireModulePermission } from '@/lib/api-auth';
 
 export async function DELETE(request, { params }) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'prescriptions', 'delete');
+    if (errorResponse) return errorResponse;
+
     const { id: patientId, rxId } = await params;
 
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     const { error } = await supabase
       .from('prescriptions')

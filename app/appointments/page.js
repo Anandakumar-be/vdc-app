@@ -87,7 +87,6 @@ export default function AppointmentsPage() {
 
   useEffect(() => {
     fetchAppointments();
-    fetchPatients();
     fetchFollowups();
 
     if (typeof window !== 'undefined') {
@@ -99,7 +98,7 @@ export default function AppointmentsPage() {
           ...prev, 
           patientId: pid, 
           patientName: pname ? decodeURIComponent(pname) : '',
-          date: todayStr,
+          date: new Date().toISOString().split('T')[0],
           time: '10:00'
         }));
         setShowModal(true);
@@ -693,9 +692,18 @@ export default function AppointmentsPage() {
               )}
               
               <div style={{ marginTop: '16px', borderTop: '1px solid var(--color-divider)', paddingTop: '16px' }}>
-                  <button className="btn btn-secondary btn-sm" onClick={() => {
-                     const p = patients.find(p => p.id === selectedAppt.patient_id);
-                     const pPhone = (p && p.phone) || selectedAppt.patient_phone || '';
+                  <button className="btn btn-secondary btn-sm" onClick={async () => {
+                     let p = patients.find(pt => pt.id === selectedAppt.patient_id);
+                     let pPhone = (p && p.phone) || selectedAppt.patient_phone || '';
+                     if (!pPhone && selectedAppt.patient_id) {
+                       try {
+                         const res = await fetch(`/api/patients/${selectedAppt.patient_id}`);
+                         if (res.ok) {
+                           p = await res.json();
+                           pPhone = p?.phone || '';
+                         }
+                       } catch {}
+                     }
                      if (pPhone) {
                        sendReminder(pPhone, selectedAppt.patient_name || selectedAppt.patientName || p?.name, selectedAppt.time, selectedAppt.date, selectedAppt.type, true);
                      } else {
@@ -789,10 +797,15 @@ export default function AppointmentsPage() {
         <div className="input-group">
           <label>Patient *</label>
           <PatientPicker 
-            patients={patients} 
+            asyncSearch={true}
             value={newAppt.patientId} 
             selectedName={newAppt.patientName}
-            onChange={(id, name) => setNewAppt({ ...newAppt, patientId: id, patientName: name })} 
+            onChange={(id, name, patientObj) => {
+              setNewAppt({ ...newAppt, patientId: id, patientName: name });
+              if (patientObj) {
+                setPatients(prev => prev.some(p => p.id === id) ? prev : [patientObj, ...prev]);
+              }
+            }} 
           />
         </div>
         <div className="grid-2">

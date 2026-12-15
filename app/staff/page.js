@@ -8,7 +8,6 @@ export default function StaffManagementPage() {
   const [activities, setActivities] = useState([]);
   const [permissions, setPermissions] = useState([]);
   const [loading, setLoading] = useState(true);
-  const router = import('next/navigation').then(m => m.useRouter()).catch(() => null);
 
   useEffect(() => {
     const savedUser = localStorage.getItem('user');

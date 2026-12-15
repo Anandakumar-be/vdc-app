@@ -43,7 +43,7 @@ export default function PatientsPage() {
   async function fetchPatients(isBin = false) {
     setLoading(true);
     try {
-      const res = await fetch(`/api/patients${isBin ? '?bin=true' : ''}`);
+      const res = await fetch(`/api/patients?compact=true${isBin ? '&bin=true' : ''}`);
       const data = await res.json();
       setPatients(Array.isArray(data) ? data : []);
     } catch (error) {

@@ -1,6 +1,7 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
+import { requireModulePermission } from '@/lib/api-auth';
 
 function calculateAge(dobString) {
   if (!dobString) return null;
@@ -17,22 +18,45 @@ function calculateAge(dobString) {
 
 export async function GET(request) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'patients', 'view');
+    if (errorResponse) return errorResponse;
+
     const { searchParams } = new URL(request.url);
     const showBin = searchParams.get('bin') === 'true';
     const search = searchParams.get('search');
+    const compact = searchParams.get('compact') === 'true';
+    const cols = compact
+      ? 'id, name, phone, email, age, gender, created_at'
+      : 'id, name, phone, email, age, address, medical_history, is_deleted, created_at, gender';
 
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     if (search && search.trim()) {
       const q = search.trim();
+      const limitParam = parseInt(searchParams.get('limit') || '100', 10);
+      const safeLimit = Math.min(Math.max(Number.isFinite(limitParam) ? limitParam : 100, 1), 100);
+
       const { data, error } = await supabase
         .from('patients')
-        .select('id, name, phone, email, age, address, medical_history, is_deleted, created_at, gender')
+        .select(cols)
         .eq('is_deleted', showBin ? 1 : 0)
         .or(`name.ilike.%${q}%,phone.ilike.%${q}%,email.ilike.%${q}%,id.ilike.%${q}%`)
         .order('name', { ascending: true })
-        .limit(100);
+        .limit(safeLimit);
 
+      if (error) throw error;
+      return NextResponse.json(data || []);
+    }
+
+    const limitParam = parseInt(searchParams.get('limit') || '0', 10);
+    if (Number.isFinite(limitParam) && limitParam > 0) {
+      const safeLimit = Math.min(limitParam, 100);
+      const { data, error } = await supabase
+        .from('patients')
+        .select(cols)
+        .eq('is_deleted', showBin ? 1 : 0)
+        .order('created_at', { ascending: false })
+        .limit(safeLimit);
       if (error) throw error;
       return NextResponse.json(data || []);
     }
@@ -42,7 +66,7 @@ export async function GET(request) {
     const batchPromises = [0, 1, 2, 3, 4, 5, 6, 7].map(i =>
       supabase
         .from('patients')
-        .select('id, name, phone, email, age, address, medical_history, is_deleted, created_at, gender')
+        .select(cols)
         .eq('is_deleted', showBin ? 1 : 0)
         .order('name', { ascending: true })
         .range(i * batchSize, (i + 1) * batchSize - 1)
@@ -63,7 +87,10 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const supabase = getDB();
+    const { errorResponse } = await requireModulePermission(request, 'patients', 'create');
+    if (errorResponse) return errorResponse;
+
+    const supabase = getServerDB();
     const body = await request.json();
 
     const id = uuidv4();

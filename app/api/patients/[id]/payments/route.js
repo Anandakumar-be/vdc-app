@@ -1,11 +1,15 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
+import { requireModulePermission } from '@/lib/api-auth';
 
 export async function GET(request, { params }) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'billing', 'view');
+    if (errorResponse) return errorResponse;
+
     const { id } = await params;
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     const { data: payments, error } = await supabase
       .from('payments')
@@ -27,9 +31,12 @@ export async function GET(request, { params }) {
 
 export async function POST(request, { params }) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'billing', 'create');
+    if (errorResponse) return errorResponse;
+
     const { id } = await params;
     const body = await request.json();
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     const amount = parseFloat(body.amount);
     const paymentDate = body.paymentDate || new Date().toISOString().split('T')[0];

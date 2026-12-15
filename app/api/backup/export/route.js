@@ -1,11 +1,15 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
+import { requireRoles } from '@/lib/api-auth';
 
-export async function GET() {
+export async function GET(request) {
   try {
-    const supabase = getDB();
+    const { errorResponse } = requireRoles(request, ['admin', 'super_admin']);
+    if (errorResponse) return errorResponse;
+
+    const supabase = getServerDB();
     
-    // Fetch all main tables for a comprehensive backup
+    // Fetch all main tables for a comprehensive backup (excluding password hashes)
     const [
       { data: patients },
       { data: appointments },
@@ -20,7 +24,7 @@ export async function GET() {
       supabase.from('appointments').select('*'),
       supabase.from('treatments').select('*'),
       supabase.from('prescriptions').select('*'),
-      supabase.from('staff').select('*'),
+      supabase.from('staff').select('id, name, username, email, role, created_at'),
       supabase.from('activity_log').select('*'),
       supabase.from('settings').select('*'),
       supabase.from('notifications').select('*')

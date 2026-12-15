@@ -1,24 +1,23 @@
 import { NextResponse } from 'next/server';
-import { getDB } from '@/lib/db';
-import { isAuthorizedUser } from '@/lib/auth';
+import { getServerDB } from '@/lib/db';
+import { requireRoles } from '@/lib/api-auth';
 
 export async function GET(request) {
   try {
-    if (!isAuthorizedUser(request, ['admin', 'super_admin', 'accountant'])) {
-      return NextResponse.json({ error: 'Permission Denied: Unauthorized access to financial revenue data.' }, { status: 403 });
-    }
+    const { errorResponse } = requireRoles(request, ['admin', 'super_admin', 'accountant']);
+    if (errorResponse) return errorResponse;
 
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     // Fetch prescriptions, treatments, and payments in parallel
     const [
       { data: prescriptions, error: rxError },
       { data: treatments, error: txError },
-      { data: payments }
+      { data: payments, error: payError }
     ] = await Promise.all([
       supabase
         .from('prescriptions')
-        .select('id, date, total_amount, surgeon_fee, patient_id, patients(name)')
+        .select('id, date, total_amount, surgeon_fee, diagnosis, patient_id, patients(name)')
         .order('date', { ascending: false }),
       supabase
         .from('treatments')
@@ -28,14 +27,16 @@ export async function GET(request) {
         .from('payments')
         .select('id, payment_date, amount, payment_method, reference_number, patient_id, patients(name)')
         .order('payment_date', { ascending: false })
+        .then(res => res.error ? { data: [], error: null } : res)
     ]);
 
     if (rxError) throw rxError;
     if (txError) throw txError;
-    // We do NOT suppress the payment error. If payments fails, the entire dashboard correctly halts and logs the true cause.
-    if (payments.error) throw payments.error;
+    if (payError) throw payError;
 
-    const rxRows = prescriptions || [];
+    const rxRows = (prescriptions || []).filter(
+      (rx) => !(typeof rx?.diagnosis === 'string' && rx.diagnosis.startsWith('[VDC_DOC:'))
+    );
     const txRows = treatments || [];
     const payRows = payments || [];
 

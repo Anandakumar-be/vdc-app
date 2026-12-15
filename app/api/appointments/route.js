@@ -1,14 +1,31 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
+import { requireModulePermission } from '@/lib/api-auth';
 
-export async function GET() {
+export async function GET(request) {
   try {
-    const supabase = getDB();
-    const { data: appointments, error } = await supabase
+    const { errorResponse } = await requireModulePermission(request, 'appointments', 'view');
+    if (errorResponse) return errorResponse;
+
+    const { searchParams } = new URL(request.url);
+    const search = searchParams.get('search')?.trim();
+    const limitParam = parseInt(searchParams.get('limit') || '0', 10);
+
+    const supabase = getServerDB();
+    let query = supabase
       .from('appointments')
       .select('*')
       .order('date', { ascending: false });
+
+    if (search) {
+      query = query.or(`patient_name.ilike.%${search}%,notes.ilike.%${search}%,type.ilike.%${search}%`);
+    }
+    if (Number.isFinite(limitParam) && limitParam > 0) {
+      query = query.limit(Math.min(limitParam, 200));
+    }
+
+    const { data: appointments, error } = await query;
 
     if (error) throw error;
     return NextResponse.json(appointments || []);
@@ -20,7 +37,10 @@ export async function GET() {
 
 export async function POST(request) {
   try {
-    const supabase = getDB();
+    const { errorResponse } = await requireModulePermission(request, 'appointments', 'create');
+    if (errorResponse) return errorResponse;
+
+    const supabase = getServerDB();
     const body = await request.json();
     const id = `apt-${uuidv4().substring(0, 8)}`;
     

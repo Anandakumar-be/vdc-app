@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 
@@ -17,6 +17,26 @@ export default function FollowUpsReport() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
+  const applyReportPayload = useCallback((d) => {
+    if (d && !d.error && typeof d === 'object') {
+      setMetrics(d.metrics || { completionRate: 0, missedRate: 0, returningPatientPercent: 0, counts: { Scheduled: 0, Completed: 0, Missed: 0, Cancelled: 0 } });
+      setFollowUpsList(Array.isArray(d.followUpsList) ? d.followUpsList : []);
+      setMissedPatientsList(Array.isArray(d.missedPatientsList) ? d.missedPatientsList : []);
+    }
+    setLoading(false);
+  }, []);
+
+  const fetchReportData = useCallback(() => {
+    setLoading(true);
+    fetch('/api/reports/follow-ups')
+      .then((res) => res.json())
+      .then(applyReportPayload)
+      .catch((err) => {
+        console.error('Failed to fetch follow-ups report:', err);
+        setLoading(false);
+      });
+  }, [applyReportPayload]);
+
   useEffect(() => {
     const savedUser = localStorage.getItem('user');
     if (savedUser) {
@@ -31,26 +51,16 @@ export default function FollowUpsReport() {
       return;
     }
 
-    fetchReportData();
-  }, [router]);
-
-  function fetchReportData() {
-    setLoading(true);
+    let cancelled = false;
     fetch('/api/reports/follow-ups')
       .then((res) => res.json())
-      .then((d) => {
-        if (d && !d.error && typeof d === 'object') {
-          setMetrics(d.metrics || { completionRate: 0, missedRate: 0, returningPatientPercent: 0, counts: { Scheduled: 0, Completed: 0, Missed: 0, Cancelled: 0 } });
-          setFollowUpsList(Array.isArray(d.followUpsList) ? d.followUpsList : []);
-          setMissedPatientsList(Array.isArray(d.missedPatientsList) ? d.missedPatientsList : []);
-        }
-        setLoading(false);
-      })
+      .then((d) => { if (!cancelled) applyReportPayload(d); })
       .catch((err) => {
         console.error('Failed to fetch follow-ups report:', err);
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       });
-  }
+    return () => { cancelled = true; };
+  }, [router, applyReportPayload]);
 
   // Filter handlers
   const filteredFollowups = followUpsList.filter((item) => {

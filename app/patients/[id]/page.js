@@ -319,7 +319,7 @@ export default function PatientProfile({ params }) {
     if (afterPhotos.length > 0 && !afterImageId) {
       setAfterImageId(afterPhotos[0].id);
     }
-  }, [records.photos]);
+  }, [records.photos, beforeImageId, afterImageId]);
 
   async function handleSaveProfile() {
     if (!editFormData.name.trim()) {
@@ -1031,6 +1031,13 @@ export default function PatientProfile({ params }) {
             >
               📅 + Add Appointment
             </Link>
+            <Link
+              href={`/documents?patientId=${patient.id}`}
+              className="btn btn-secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              📄 Discharge &amp; Receipt
+            </Link>
             <button className="btn btn-secondary" onClick={() => setShowEditModal(true)}>Edit Profile</button>
           </div>
         </div>
@@ -1043,21 +1050,22 @@ export default function PatientProfile({ params }) {
           { id: 'treatments', label: 'Treatment History', icon: '🦷' },
           { id: 'billing', label: 'Billing', icon: '💰' },
           { id: 'prescriptions', label: 'Prescriptions', icon: '💊' },
+          { id: 'documents', label: 'Discharge & Receipts', icon: '📄' },
           { id: 'photos', label: 'Photos & X-Rays', icon: '📷' },
           { id: 'followups', label: 'Follow-Ups', icon: '🔁' }
         ].filter(tab => {
           if (!user) return true; // Show all until user loads
           const role = user.role ? user.role.toLowerCase() : '';
           
-          if (role === 'admin' || role === 'super_admin') return true;
-          if (role === 'receptionist') {
-            return ['overview', 'followups'].includes(tab.id);
+          if (role === 'admin' || role === 'super_admin' || role === 'doctor') return true;
+          if (role === 'receptionist' || role === 'reception') {
+            return ['overview', 'documents', 'followups'].includes(tab.id);
           }
           if (role === 'dentist') {
-            return ['overview', 'treatments', 'prescriptions', 'photos', 'followups'].includes(tab.id);
+            return ['overview', 'treatments', 'prescriptions', 'documents', 'photos', 'followups'].includes(tab.id);
           }
           if (role === 'accountant') {
-            return ['overview', 'billing'].includes(tab.id);
+            return ['overview', 'billing', 'documents'].includes(tab.id);
           }
           if (role === 'assistant') {
             return ['overview', 'treatments', 'followups'].includes(tab.id);
@@ -1189,7 +1197,7 @@ export default function PatientProfile({ params }) {
                       )}
                       {med.legacyNotes && (
                         <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)', fontStyle: 'italic', display: 'block', width: '100%', marginTop: '4px' }}>
-                          "{med.legacyNotes}"
+                          &quot;{med.legacyNotes}&quot;
                         </span>
                       )}
                       {!hasConditions && !med.bloodGroup && !med.legacyNotes && med.bloodPressure !== 'Yes' && med.diabetes !== 'Yes' && (
@@ -1540,6 +1548,79 @@ export default function PatientProfile({ params }) {
         </div>
       )}
 
+      {/* Tab 4b: Discharge Summaries & Receipts */}
+      {activeTab === 'documents' && (
+        <div className="stagger">
+          <div className="glass-card-flat">
+            <div className="flex-between" style={{ marginBottom: 'var(--space-md)', flexWrap: 'wrap', gap: '8px' }}>
+              <h2 className="section-title">Discharge Summaries &amp; Receipts</h2>
+              <Link href={`/documents?patientId=${patient.id}`} className="btn btn-primary btn-sm">
+                + New Discharge Summary / Receipt
+              </Link>
+            </div>
+            {(data.dischargeDocuments || []).length > 0 ? (
+              <div className="table-container">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Document No.</th>
+                      <th>Date</th>
+                      <th>Type</th>
+                      <th>Language</th>
+                      <th>Version</th>
+                      <th>Total</th>
+                      <th>Created By</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(data.dischargeDocuments || []).map((doc) => (
+                      <tr key={doc.id}>
+                        <td style={{ fontWeight: 600 }}>{doc.document_number}</td>
+                        <td>{doc.document_date}</td>
+                        <td>
+                          {doc.document_type === 'both'
+                            ? 'Summary + Receipt'
+                            : doc.document_type === 'receipt'
+                            ? 'Receipt'
+                            : 'Discharge Summary'}
+                        </td>
+                        <td style={{ textTransform: 'uppercase' }}>{doc.language || 'en'}</td>
+                        <td><span className="badge badge-info">v{doc.version || 1}</span></td>
+                        <td style={{ fontWeight: 600 }}>
+                          {doc.total_amount > 0 ? `₹${Number(doc.total_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                        </td>
+                        <td>{doc.created_by_name || 'Staff'}</td>
+                        <td style={{ display: 'flex', gap: '8px' }}>
+                          <a
+                            href={`/api/documents/${doc.id}/pdf?download=true`}
+                            className="badge badge-info"
+                            style={{ textDecoration: 'none' }}
+                          >
+                            ⬇️ PDF
+                          </a>
+                          <Link
+                            href={`/documents?docId=${doc.id}`}
+                            className="badge"
+                            style={{ textDecoration: 'none', background: 'rgba(245, 158, 11, 0.12)', color: 'var(--color-warning)' }}
+                          >
+                            ✏️ Edit / New Version
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div style={{ padding: 'var(--space-lg)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
+                No discharge summaries or receipts saved for this patient yet.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Tab 5: Photos & X-Rays */}
       {activeTab === 'photos' && (
         <div className="stagger">
@@ -1727,7 +1808,7 @@ export default function PatientProfile({ params }) {
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px', textAlign: 'center', border: '1px dashed var(--color-border)', borderRadius: '12px', background: 'rgba(255,255,255,0.01)' }}>
                   <div style={{ fontSize: '2rem', marginBottom: '8px' }}>📸</div>
                   <div style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)' }}>
-                    Visual comparison requires at least one photo uploaded under "Before Photo" and another under "After Photo" categories.
+                    Visual comparison requires at least one photo uploaded under &quot;Before Photo&quot; and another under &quot;After Photo&quot; categories.
                   </div>
                 </div>
               )}
@@ -1928,7 +2009,7 @@ export default function PatientProfile({ params }) {
                       </div>
                       {f.notes && (
                         <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', marginBottom: '12px', fontStyle: 'italic' }}>
-                          "{f.notes}"
+                          &quot;{f.notes}&quot;
                         </p>
                       )}
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', borderTop: '1px solid var(--color-border)', paddingTop: '10px' }}>
@@ -2917,7 +2998,7 @@ export default function PatientProfile({ params }) {
         <div className="input-group">
           <label style={{ fontSize: '0.85rem', fontWeight: 500, color: 'var(--color-text-secondary)' }}>Active Clinical & Medical History Notes</label>
           <p style={{ fontSize: '0.8rem', color: 'var(--color-text-tertiary)', marginBottom: '8px' }}>
-            Note: Updating these notes will instantly refresh the patient's card file, profile dashboard, and audit histories.
+            Note: Updating these notes will instantly refresh the patient&apos;s card file, profile dashboard, and audit histories.
           </p>
           <textarea 
             className="input-field" 

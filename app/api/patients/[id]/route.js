@@ -1,5 +1,7 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
+import { isDischargeDocPrescriptionRow, listDischargeDocuments } from '@/lib/discharge-documents-store';
+import { requireModulePermission } from '@/lib/api-auth';
 
 function calculateAge(dobString) {
   if (!dobString) return null;
@@ -16,8 +18,11 @@ function calculateAge(dobString) {
 
 export async function GET(request, { params }) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'patients', 'view');
+    if (errorResponse) return errorResponse;
+
     const { id } = await params;
-    const supabase = getDB();
+    const supabase = getServerDB();
     
     const { data: patient, error: patientError } = await supabase
       .from('patients')
@@ -33,32 +38,40 @@ export async function GET(request, { params }) {
       medicalHistory: patient.medical_history
     };
 
-    const { data: appointments } = await supabase
-      .from('appointments')
-      .select('*')
-      .eq('patient_id', id)
-      .order('date', { ascending: false });
+    const [
+      { data: appointments },
+      { data: treatments },
+      { data: rawPrescriptions },
+      dischargeDocuments,
+      { data: payments },
+    ] = await Promise.all([
+      supabase
+        .from('appointments')
+        .select('*')
+        .eq('patient_id', id)
+        .order('date', { ascending: false }),
+      supabase
+        .from('treatments')
+        .select('*')
+        .eq('patient_id', id)
+        .order('date', { ascending: false }),
+      supabase
+        .from('prescriptions')
+        .select('*')
+        .eq('patient_id', id)
+        .order('date', { ascending: false }),
+      listDischargeDocuments({ patientId: id, limit: 50 }).catch(() => []),
+      supabase
+        .from('payments')
+        .select('*')
+        .eq('patient_id', id)
+        .order('payment_date', { ascending: false })
+        .then(res => res.error ? { data: [] } : res),
+    ]);
 
-    const { data: treatments } = await supabase
-      .from('treatments')
-      .select('*')
-      .eq('patient_id', id)
-      .order('date', { ascending: false });
+    const prescriptions = (rawPrescriptions || []).filter(rx => !isDischargeDocPrescriptionRow(rx));
 
-    const { data: prescriptions } = await supabase
-      .from('prescriptions')
-      .select('*')
-      .eq('patient_id', id)
-      .order('date', { ascending: false });
-
-    const { data: payments } = await supabase
-      .from('payments')
-      .select('*')
-      .eq('patient_id', id)
-      .order('payment_date', { ascending: false })
-      .then(res => res.error ? { data: [] } : res);
-
-    return NextResponse.json({ ...patientData, appointments, treatments, prescriptions, payments });
+    return NextResponse.json({ ...patientData, appointments, treatments, prescriptions, dischargeDocuments, payments });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -66,8 +79,11 @@ export async function GET(request, { params }) {
 
 export async function PUT(request, { params }) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'patients', 'edit');
+    if (errorResponse) return errorResponse;
+
     const { id } = await params;
-    const supabase = getDB();
+    const supabase = getServerDB();
     const body = await request.json();
 
     const calculatedAge = body.dob ? calculateAge(body.dob) : (body.age ? parseInt(body.age, 10) : null);
@@ -104,10 +120,24 @@ export async function PUT(request, { params }) {
 
 export async function DELETE(request, { params }) {
   try {
-    const { id } = await params;
     const { searchParams } = new URL(request.url);
     const permanent = searchParams.get('permanent') === 'true';
-    const supabase = getDB();
+
+    const { user, errorResponse } = await requireModulePermission(request, 'patients', 'delete');
+    if (errorResponse) return errorResponse;
+
+    if (permanent) {
+      const role = String(user?.role || '').toLowerCase().trim();
+      if (role !== 'admin' && role !== 'super_admin') {
+        return NextResponse.json(
+          { error: 'Permission Denied. Only administrators can permanently delete patient records.' },
+          { status: 403 }
+        );
+      }
+    }
+
+    const { id } = await params;
+    const supabase = getServerDB();
     
     if (permanent) {
       // Manual cascading delete

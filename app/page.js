@@ -43,11 +43,12 @@ export default function Dashboard() {
   const [activeFollowupTab, setActiveFollowupTab] = useState('today');
 
   useEffect(() => {
-    const savedUser = localStorage.getItem('user');
-    if (savedUser) { try { setUser(JSON.parse(savedUser)); } catch (e) { /* corrupted */ } }
-    
     fetchDashboardData(true);
-    const interval = setInterval(() => fetchDashboardData(false), 30000); // 30s silent refresh
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        fetchDashboardData(false);
+      }
+    }, 30000); // 30s silent refresh when tab is visible
     return () => clearInterval(interval);
   }, []);
 
@@ -55,18 +56,16 @@ export default function Dashboard() {
     if (showSpinner) setLoading(true);
     try {
       const savedUser = JSON.parse(localStorage.getItem('user') || '{}');
-      const role = savedUser.role || 'staff';
+      if (savedUser?.role && !user) setUser(savedUser);
 
-      // Only 3 API calls instead of 5: stats (includes activity + counts), patients (for appointment modal), appointments
-      const [sData, pData, aData] = await Promise.all([
-        fetch(`/api/dashboard/stats?role=${role}`).then(r => r.json()).catch(() => ({})),
-        fetch('/api/patients').then(r => r.json()).catch(() => []),
-        fetch('/api/appointments').then(r => r.json()).catch(() => []),
+      // Fetch stats & appointments only (PatientPicker searches server-side on demand)
+      const [sData, aData] = await Promise.all([
+        fetch('/api/dashboard/stats').then(r => r.json()).catch(() => ({})),
+        fetch('/api/appointments?limit=100').then(r => r.json()).catch(() => []),
       ]);
 
       setStats(sData && typeof sData === 'object' && !Array.isArray(sData) ? sData : { revenue: 0, statusCounts: {}, totalPatients: 0 });
       setActivityFeed(sData && Array.isArray(sData.activityFeed) ? sData.activityFeed : []);
-      setPatients(Array.isArray(pData) ? pData : []);
       setAppointments(Array.isArray(aData) ? aData : []);
 
       // Fetch notifications separately (non-blocking)
@@ -592,9 +591,15 @@ Dr.S.Ezhil Ethel Selvam
         <div className="input-group">
           <label>Patient</label>
           <PatientPicker
-            patients={patients}
+            asyncSearch={true}
             value={newAppt.patientId}
-            onChange={(id, name) => setNewAppt({ ...newAppt, patientId: id, patientName: name })}
+            selectedName={newAppt.patientName}
+            onChange={(id, name, patientObj) => {
+              setNewAppt({ ...newAppt, patientId: id, patientName: name });
+              if (patientObj) {
+                setPatients(prev => prev.some(p => p.id === id) ? prev : [patientObj, ...prev]);
+              }
+            }}
           />
         </div>
         <div className="grid-2">

@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Modal from '../../components/Modal';
 
 export default function ExpensesPage() {
@@ -51,7 +51,7 @@ export default function ExpensesPage() {
 
   const paymentMethods = ['Cash', 'UPI', 'Bank Transfer', 'Credit Card', 'Cheque', 'Other'];
 
-  const fetchAllData = async () => {
+  const fetchAllData = useCallback(async () => {
     try {
       const qParams = new URLSearchParams();
       Object.entries(filters).forEach(([k, v]) => {
@@ -74,13 +74,13 @@ export default function ExpensesPage() {
       console.error('[Expenses] Load error:', err);
       setLoading(false);
     }
-  };
+  }, [filters]);
 
   useEffect(() => {
     const savedUser = localStorage.getItem('user');
     if (savedUser) { try { setUser(JSON.parse(savedUser)); } catch (e) { /* corrupted */ } }
     fetchAllData();
-  }, [filters]);
+  }, [fetchAllData]);
 
   const isReadOnly = user?.role?.toLowerCase() === 'dentist';
 

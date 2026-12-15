@@ -1,14 +1,17 @@
 import { NextResponse } from 'next/server'
-import { getDB } from '@/lib/db'
+import { getServerDB } from '@/lib/db'
+import { requireAuth } from '@/lib/api-auth'
 
 export async function GET(request) {
   try {
-    const supabase = getDB()
+    const { user, errorResponse } = requireAuth(request)
+    if (errorResponse) return errorResponse
 
-    // Check if requesting user is admin (from query param or header)
-    const { searchParams } = new URL(request.url)
-    const userRole = searchParams.get('role')
-    const isAdmin = userRole === 'admin'
+    const supabase = getServerDB()
+
+    // Derive admin privilege exclusively from verified JWT role (never trust query params)
+    const role = String(user.role || '').toLowerCase().trim()
+    const isAdmin = role === 'admin' || role === 'super_admin'
 
     const today = new Date().toISOString().split('T')[0]
 
@@ -36,18 +39,18 @@ export async function GET(request) {
 
     // Only fetch revenue data for admin users
     if (isAdmin) {
-      // 4. Revenue: today (prescriptions)
+      // 4. Revenue: today (prescriptions, excluding discharge doc fallback markers)
       queries.push(
         supabase
           .from('prescriptions')
-          .select('total_amount, surgeon_fee')
+          .select('total_amount, surgeon_fee, diagnosis')
           .eq('date', today)
       )
       // 5. Revenue: total (prescriptions)
       queries.push(
         supabase
           .from('prescriptions')
-          .select('total_amount, surgeon_fee')
+          .select('total_amount, surgeon_fee, diagnosis')
       )
       // 6. Revenue: today (treatments)
       queries.push(
@@ -111,8 +114,9 @@ export async function GET(request) {
     let todayBilledRevenue = 0 // today's billed treatments
 
     if (isAdmin && results[3] && results[4] && results[5] && results[6]) {
-      const todayRx = results[3].data || []
-      const allRx = results[4].data || []
+      const isRealRx = (r) => !(typeof r?.diagnosis === 'string' && r.diagnosis.startsWith('[VDC_DOC:'))
+      const todayRx = (results[3].data || []).filter(isRealRx)
+      const allRx = (results[4].data || []).filter(isRealRx)
       const todayTx = results[5].data || []
       const allTx = results[6].data || []
       const todayPayments = results[7]?.data || []

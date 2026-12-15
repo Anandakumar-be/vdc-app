@@ -1,19 +1,13 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
-import { verifyToken } from '@/lib/auth';
+import { requireRoles } from '@/lib/api-auth';
 
 export async function GET(request) {
   try {
-    // Auth Check
-    const cookieHeader = request.headers.get('cookie') || '';
-    const tokenMatch = cookieHeader.match(/auth_token=([^;]+)/);
-    const token = tokenMatch ? tokenMatch[1] : null;
-    const user = token ? verifyToken(token) : null;
-    if (!user || user.role !== 'admin') {
-      return NextResponse.json({ error: 'Unauthorized - Admin access required' }, { status: 401 });
-    }
+    const { errorResponse } = requireRoles(request, ['admin', 'super_admin']);
+    if (errorResponse) return errorResponse;
 
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     // 1. Fetch follow-ups with patient details
     const { data: followUps, error: followUpsErr } = await supabase

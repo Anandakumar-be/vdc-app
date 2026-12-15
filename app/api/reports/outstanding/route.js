@@ -1,30 +1,44 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
+import { requireRoles } from '@/lib/api-auth';
 
 export async function GET(request) {
   try {
-    const supabase = getDB();
+    const { errorResponse } = requireRoles(request, ['admin', 'super_admin', 'accountant']);
+    if (errorResponse) return errorResponse;
 
-    // 1. Fetch active patients
-    const { data: patients, error: patientsError } = await supabase
-      .from('patients')
-      .select('id, name, phone, email, due_date')
-      .eq('is_deleted', 0);
+    const supabase = getServerDB();
+
+    // Fetch active patients, treatments, and payments in parallel
+    let [
+      { data: patients, error: patientsError },
+      { data: treatments, error: txError },
+      { data: payments, error: payError }
+    ] = await Promise.all([
+      supabase
+        .from('patients')
+        .select('id, name, phone, email, due_date')
+        .eq('is_deleted', 0),
+      supabase
+        .from('treatments')
+        .select('patient_id, cost'),
+      supabase
+        .from('payments')
+        .select('patient_id, amount')
+        .then(res => res.error ? { data: [], error: null } : res),
+    ]);
+
+    if (patientsError?.code === '42703') {
+      const fallback = await supabase
+        .from('patients')
+        .select('id, name, phone, email')
+        .eq('is_deleted', 0);
+      patients = fallback.data;
+      patientsError = fallback.error;
+    }
 
     if (patientsError) throw patientsError;
-
-    // 2. Fetch all treatments to aggregate billed amount
-    const { data: treatments, error: txError } = await supabase
-      .from('treatments')
-      .select('patient_id, cost');
-
     if (txError) throw txError;
-
-    // 3. Fetch all payments to aggregate paid amount
-    const { data: payments, error: payError } = await supabase
-      .from('payments')
-      .select('patient_id, amount');
-
     if (payError) throw payError;
 
     // Aggregates map

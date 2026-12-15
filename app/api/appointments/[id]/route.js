@@ -1,12 +1,16 @@
 import { NextResponse } from 'next/server';
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
+import { requireModulePermission } from '@/lib/api-auth';
 
 export async function PUT(request, { params }) {
+  const { errorResponse } = await requireModulePermission(request, 'appointments', 'edit');
+  if (errorResponse) return errorResponse;
+
   const { id } = await params;
   const body = await request.json();
 
   try {
-    const supabase = getDB();
+    const supabase = getServerDB();
     const updateData = {};
     if (body.status !== undefined) updateData.status = body.status;
     if (body.date !== undefined) updateData.date = body.date;
@@ -49,10 +53,13 @@ export async function PUT(request, { params }) {
 }
 
 export async function DELETE(request, { params }) {
+  const { errorResponse } = await requireModulePermission(request, 'appointments', 'delete');
+  if (errorResponse) return errorResponse;
+
   const { id } = await params;
 
   try {
-    const supabase = getDB();
+    const supabase = getServerDB();
     
     // Fetch details before delete for activity logging
     const { data: appt } = await supabase.from('appointments').select('*').eq('id', id).single();

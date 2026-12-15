@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
-import { getDB } from "@/lib/db";
-import { isAuthorizedUser } from "@/lib/auth";
+import { getServerDB } from "@/lib/db";
+import { requireAuth, requireRoles } from "@/lib/api-auth";
 
-export async function GET() {
+export async function GET(request) {
   try {
-    const db = getDB();
+    const { errorResponse } = requireAuth(request);
+    if (errorResponse) return errorResponse;
+
+    const db = getServerDB();
 
     const { data, error } = await db
       .from("settings")
@@ -23,11 +26,10 @@ export async function GET() {
 
 export async function POST(request) {
   try {
-    if (!isAuthorizedUser(request, ['admin', 'super_admin'])) {
-      return NextResponse.json({ error: "Permission Denied: Only administrators can modify clinic settings." }, { status: 403 });
-    }
+    const { errorResponse } = requireRoles(request, ['admin', 'super_admin']);
+    if (errorResponse) return errorResponse;
 
-    const db = getDB();
+    const db = getServerDB();
     const body = await request.json();
 
     console.log("[Settings API] Raw body received:", JSON.stringify(body));

@@ -1,8 +1,9 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { generateInvoicePDF } from '@/lib/pdf';
 import { sendWhatsAppReminder } from '@/lib/whatsapp';
+import { requireModulePermission } from '@/lib/api-auth';
 
 /**
  * Helper to upload PDF to Supabase Storage.
@@ -62,6 +63,9 @@ async function uploadPDFToStorage(supabase, filename, pdfBuffer) {
 
 export async function POST(request, { params }) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'prescriptions', 'create');
+    if (errorResponse) return errorResponse;
+
     const { id: patientId } = await params;
     const body = await request.json();
     const { medications, diagnosis, notes, date, surgeonFee } = body;
@@ -75,7 +79,7 @@ export async function POST(request, { params }) {
       );
     }
 
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     // Get patient
     const { data: patient, error: patientError } = await supabase

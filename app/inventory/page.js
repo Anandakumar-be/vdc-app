@@ -811,7 +811,7 @@ export default function InventoryDashboard() {
               </div>
             ) : (
               <div style={{ padding: 'var(--space-xl)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
-                No suppliers registered. Click "Register Supplier" to add one.
+                No suppliers registered. Click &quot;Register Supplier&quot; to add one.
               </div>
             )}
           </div>

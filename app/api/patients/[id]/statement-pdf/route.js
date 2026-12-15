@@ -1,11 +1,15 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { generatePatientStatementPDF } from '@/lib/pdf';
+import { requireModulePermission } from '@/lib/api-auth';
 
 export async function GET(request, { params }) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'billing', 'view');
+    if (errorResponse) return errorResponse;
+
     const { id } = await params;
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     // 1. Fetch patient details
     const { data: patient, error: patientError } = await supabase

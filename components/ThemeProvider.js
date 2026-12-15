@@ -1,24 +1,46 @@
 'use client';
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 
 const ThemeContext = createContext();
+const themeListeners = new Set();
+
+function subscribeTheme(callback) {
+  themeListeners.add(callback);
+  const onStorage = (e) => {
+    if (!e || e.key === 'dental-theme' || e.key === null) callback();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
+  return () => {
+    themeListeners.delete(callback);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
+  };
+}
+
+function getThemeSnapshot() {
+  if (typeof window === 'undefined') return 'light';
+  return localStorage.getItem('dental-theme') || 'light';
+}
+
+function getServerThemeSnapshot() {
+  return 'light';
+}
 
 export function ThemeProvider({ children }) {
-  const [theme, setTheme] = useState('light');
+  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
 
   useEffect(() => {
-    const saved = localStorage.getItem('dental-theme');
-    if (saved) {
-      setTheme(saved);
-      document.documentElement.setAttribute('data-theme', saved);
-    }
-  }, []);
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
-    setTheme(next);
-    document.documentElement.setAttribute('data-theme', next);
     localStorage.setItem('dental-theme', next);
+    document.documentElement.setAttribute('data-theme', next);
+    themeListeners.forEach((cb) => cb());
   };
 
   return (

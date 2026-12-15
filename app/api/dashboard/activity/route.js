@@ -1,9 +1,13 @@
-import { getDB } from '@/lib/db'
+import { getServerDB } from '@/lib/db'
 import { NextResponse } from 'next/server'
+import { requireAuth } from '@/lib/api-auth'
 
-export async function GET() {
+export async function GET(request) {
   try {
-    const supabase = getDB()
+    const { errorResponse } = requireAuth(request)
+    if (errorResponse) return errorResponse
+
+    const supabase = getServerDB()
 
     const { data, error } = await supabase
       .from('activity_log')

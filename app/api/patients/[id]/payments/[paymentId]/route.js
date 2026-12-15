@@ -1,12 +1,16 @@
-import { getDB } from '@/lib/db';
+import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
+import { requireModulePermission } from '@/lib/api-auth';
 
 export async function PUT(request, { params }) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'billing', 'edit');
+    if (errorResponse) return errorResponse;
+
     const { id, paymentId } = await params;
     const body = await request.json();
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     const amount = parseFloat(body.amount);
     const paymentDate = body.paymentDate;
@@ -117,8 +121,11 @@ export async function PUT(request, { params }) {
 
 export async function DELETE(request, { params }) {
   try {
+    const { errorResponse } = await requireModulePermission(request, 'billing', 'delete');
+    if (errorResponse) return errorResponse;
+
     const { id, paymentId } = await params;
-    const supabase = getDB();
+    const supabase = getServerDB();
 
     // 1. Fetch payment to log details
     const { data: currentPayment, error: fetchError } = await supabase
