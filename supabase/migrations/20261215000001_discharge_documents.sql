@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS public.discharge_documents (
   document_group_id TEXT NOT NULL,
   version INTEGER NOT NULL DEFAULT 1,
   parent_document_id TEXT REFERENCES public.discharge_documents(id) ON DELETE SET NULL,
-  patient_id TEXT NOT NULL REFERENCES public.patients(id) ON DELETE CASCADE,
+  patient_id UUID NOT NULL REFERENCES public.patients(id) ON DELETE CASCADE,
   document_type TEXT NOT NULL CHECK (document_type IN ('discharge_summary', 'receipt', 'both')),
   document_number TEXT NOT NULL,
   file_number TEXT,
@@ -77,7 +77,7 @@ BEGIN
         COALESCE(payload->>'document_group_id', rec.id),
         COALESCE((payload->>'version')::integer, 1),
         NULLIF(payload->>'parent_document_id', ''),
-        rec.patient_id,
+        NULLIF(rec.patient_id::text, '')::uuid,
         COALESCE(payload->>'document_type', 'both'),
         COALESCE(payload->>'document_number', 'VDC-' || UPPER(RIGHT(rec.id, 6))),
         COALESCE(payload->>'file_number', ''),
@@ -120,29 +120,39 @@ CREATE POLICY "discharge_documents_authenticated_all"
 -- Note: Set SUPABASE_SERVICE_ROLE_KEY in your server environment (.env.local / Vercel)
 -- so Next.js API routes bypass RLS securely while anonymous browser clients have zero direct PostgREST access.
 
--- Seed RBAC permissions for discharge_documents if roles table is populated
-INSERT INTO permissions (id, role_id, module, can_view, can_create, can_edit, can_delete, can_refund, can_manage, can_export)
-SELECT 'perm-' || r.id || '-disch', r.id, 'discharge_documents',
-  CASE WHEN r.id IN ('super_admin', 'admin', 'dentist', 'receptionist', 'accountant') THEN true ELSE false END,
-  CASE WHEN r.id IN ('super_admin', 'admin', 'dentist', 'receptionist', 'accountant') THEN true ELSE false END,
-  CASE WHEN r.id IN ('super_admin', 'admin', 'dentist', 'receptionist') THEN true ELSE false END,
-  CASE WHEN r.id IN ('super_admin', 'admin') THEN true ELSE false END,
-  false,
-  CASE WHEN r.id IN ('super_admin', 'admin') THEN true ELSE false END,
-  CASE WHEN r.id IN ('super_admin', 'admin', 'dentist', 'receptionist', 'accountant') THEN true ELSE false END
-FROM roles r
-ON CONFLICT (role_id, module) DO NOTHING;
+-- Seed RBAC permissions for discharge_documents if roles & permissions tables exist
+DO $$
+BEGIN
+  IF to_regclass('public.roles') IS NOT NULL AND to_regclass('public.permissions') IS NOT NULL THEN
+    INSERT INTO public.permissions (id, role_id, module, can_view, can_create, can_edit, can_delete, can_refund, can_manage, can_export)
+    SELECT 'perm-' || r.id || '-disch', r.id, 'discharge_documents',
+      CASE WHEN r.id IN ('super_admin', 'admin', 'dentist', 'receptionist', 'accountant') THEN true ELSE false END,
+      CASE WHEN r.id IN ('super_admin', 'admin', 'dentist', 'receptionist', 'accountant') THEN true ELSE false END,
+      CASE WHEN r.id IN ('super_admin', 'admin', 'dentist', 'receptionist') THEN true ELSE false END,
+      CASE WHEN r.id IN ('super_admin', 'admin') THEN true ELSE false END,
+      false,
+      CASE WHEN r.id IN ('super_admin', 'admin') THEN true ELSE false END,
+      CASE WHEN r.id IN ('super_admin', 'admin', 'dentist', 'receptionist', 'accountant') THEN true ELSE false END
+    FROM public.roles r
+    ON CONFLICT (role_id, module) DO NOTHING;
+  END IF;
+END $$;
 
 -- Private Storage bucket for generated Discharge Summary & Receipt PDFs
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES ('discharge-documents', 'discharge-documents', false, 10485760, ARRAY['application/pdf'])
 ON CONFLICT (id) DO NOTHING;
 
--- Storage RLS policy for authenticated / service access
-DROP POLICY IF EXISTS "discharge_documents_storage_authenticated" ON storage.objects;
-CREATE POLICY "discharge_documents_storage_authenticated"
-  ON storage.objects
-  FOR ALL
-  TO authenticated
-  USING (bucket_id = 'discharge-documents')
-  WITH CHECK (bucket_id = 'discharge-documents');
+-- Storage RLS policy for authenticated / service access (skipped safely if managed by Supabase Storage admin)
+DO $$
+BEGIN
+  DROP POLICY IF EXISTS "discharge_documents_storage_authenticated" ON storage.objects;
+  CREATE POLICY "discharge_documents_storage_authenticated"
+    ON storage.objects
+    FOR ALL
+    TO authenticated
+    USING (bucket_id = 'discharge-documents')
+    WITH CHECK (bucket_id = 'discharge-documents');
+EXCEPTION WHEN insufficient_privilege THEN
+  RAISE NOTICE 'Skipped storage.objects policy change due to table ownership; service_role bypasses storage RLS.';
+END $$;
