@@ -43,6 +43,12 @@ function countPdfPages(buf) {
   return matches ? matches.length : 0;
 }
 
+function countPdfImages(buf) {
+  const str = buf.toString('latin1');
+  const matches = str.match(/\/Subtype\s*\/Image\b/g);
+  return matches ? matches.length : 0;
+}
+
 async function runCoreUnitTests() {
   console.log('\n=== 1. CORE AI, SAFETY & PDF TESTS ===');
 
@@ -151,8 +157,9 @@ async function runCoreUnitTests() {
     receiptItems: aiEn.formatted.receiptItems,
   });
   assert.equal(countPdfPages(pdfEn), 2);
+  assert.ok(countPdfImages(pdfEn) >= 4, 'PDF must embed letterhead + circular seal + signature + doctor stamp');
   fs.writeFileSync('/tmp/vdc_test_en.pdf', pdfEn);
-  console.log('✅ Test 5 (English-only 2-page PDF): PASSED');
+  console.log('✅ Test 5 (English-only 2-page PDF + embedded official seal/signature/stamp): PASSED');
 
   // Test 6: Tamil-only AI formatting & PDF
   const aiTa = await runClinicalAIFormat({ ...sampleInput, language: 'ta' });
@@ -167,6 +174,7 @@ async function runCoreUnitTests() {
     receiptItems: aiTa.formatted.receiptItems,
   });
   assert.equal(countPdfPages(pdfTa), 2);
+  assert.ok(countPdfImages(pdfTa) >= 4, 'Tamil PDF must embed letterhead + seal + signature + stamp');
   fs.writeFileSync('/tmp/vdc_test_ta.pdf', pdfTa);
   console.log('✅ Test 6 (Tamil-only Unicode PDF): PASSED');
 
@@ -183,6 +191,7 @@ async function runCoreUnitTests() {
     receiptItems: aiBi.formatted.receiptItems,
   });
   assert.ok(countPdfPages(pdfBi) >= 2);
+  assert.ok(countPdfImages(pdfBi) >= 4, 'Bilingual PDF must embed letterhead + seal + signature + stamp');
   fs.writeFileSync('/tmp/vdc_test_bi.pdf', pdfBi);
   console.log('✅ Test 7 (Bilingual EN + TA PDF): PASSED');
 

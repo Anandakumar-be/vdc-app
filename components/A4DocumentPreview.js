@@ -106,33 +106,78 @@ function ScaledA4Sheet({ children, pageLabel }) {
 
 function AuthorizationFooter({ labels }) {
   return (
-    <div
-      style={{
-        position: 'absolute',
-        left: '305px',
-        top: '646px',
-        width: '242px',
-        color: '#0f172a',
-        fontSize: '10px',
-        lineHeight: 1.35,
-      }}
-    >
-      <div style={{ fontWeight: 700, color: '#1e293b' }}>{labels.forLabel}</div>
+    <>
+      {/* C. Rectangular doctor's details stamp at bottom-left blank area (~6° tilt) */}
       <div
         style={{
-          height: '44px',
-          borderBottom: '1px solid #cbd5e1',
-          marginBottom: '6px',
+          position: 'absolute',
+          left: '58px',
+          top: '650px',
+          width: '186px',
+          height: '70px',
+          transform: 'rotate(-6deg)',
+          pointerEvents: 'none',
+          userSelect: 'none',
         }}
-        title={labels.signatureHint}
-      />
-      <div style={{ fontWeight: 700, fontSize: '10.5px', color: '#0b4f8c' }}>
-        {CLINIC_OFFICIAL.clinicName}
+      >
+        <Image
+          src="/assets/doctor-stamp.png"
+          alt="Doctor Details Stamp"
+          width={186}
+          height={70}
+          unoptimized
+          style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+        />
       </div>
-      <div style={{ fontWeight: 700, fontSize: '10px', color: '#0f172a' }}>
-        {CLINIC_OFFICIAL.doctorName}
+
+      {/* A & B. Bottom-right authorization arrangement: Circular clinic seal + Signature directly below */}
+      <div
+        style={{
+          position: 'absolute',
+          left: '305px',
+          top: '594px',
+          width: '242px',
+          color: '#0f172a',
+          fontSize: '10px',
+          lineHeight: 1.3,
+          textAlign: 'center',
+        }}
+      >
+        <div style={{ fontWeight: 700, color: '#1e293b', marginBottom: '2px' }}>{labels.forLabel}</div>
+        <div style={{ width: '90px', height: '60px', margin: '0 auto' }}>
+          <Image
+            src="/assets/clinic-seal.png"
+            alt="Victoria Dental Care Seal"
+            width={90}
+            height={60}
+            unoptimized
+            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+          />
+        </div>
+        <div style={{ width: '58px', height: '46px', margin: '0 auto 2px' }}>
+          <Image
+            src="/assets/doctor-signature.png"
+            alt="Doctor Handwritten Signature"
+            width={58}
+            height={46}
+            unoptimized
+            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+          />
+        </div>
+        <div
+          style={{
+            borderBottom: '1px solid #cbd5e1',
+            marginBottom: '4px',
+          }}
+        />
+        <div style={{ fontWeight: 700, fontSize: '10.5px', color: '#0b4f8c' }}>
+          {CLINIC_OFFICIAL.clinicName}
+        </div>
+        <div style={{ fontWeight: 700, fontSize: '9.8px', color: '#0f172a' }}>
+          {CLINIC_OFFICIAL.doctorName}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -211,7 +256,7 @@ function A4DocumentPreview({
 
       {showSummarySheet && (
         <ScaledA4Sheet pageLabel="Page 1 — Discharge Summary Preview">
-          <div style={{ position: 'relative', width: '100%', height: '100%', padding: '114px 48px 195px 48px' }}>
+          <div style={{ position: 'relative', width: '100%', height: '100%', padding: '114px 48px 250px 48px' }}>
             {/* Header Band */}
             <div style={{
               display: 'flex',
@@ -325,7 +370,7 @@ function A4DocumentPreview({
 
       {showReceiptSheet && (
         <ScaledA4Sheet pageLabel={includeSummary ? 'Page 2 — Receipt Preview' : 'Page 1 — Receipt Preview'}>
-          <div style={{ position: 'relative', width: '100%', height: '100%', padding: '114px 48px 195px 48px' }}>
+          <div style={{ position: 'relative', width: '100%', height: '100%', padding: '114px 48px 250px 48px' }}>
             {/* Header Band */}
             <div style={{
               display: 'flex',

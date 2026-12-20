@@ -867,7 +867,7 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
                 disabled={Boolean(downloadingPart)}
                 title="Download complete 2-page PDF (Discharge Summary + Receipt)"
               >
-                {downloadingPart === 'both' ? 'Generating...' : '⬇️ Download PDF (Both Pages)'}
+                {downloadingPart === 'both' ? 'Generating...' : '⬇️ Download Complete PDF'}
               </button>
               <button
                 type="button"
