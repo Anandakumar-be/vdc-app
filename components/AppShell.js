@@ -5,6 +5,7 @@ import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import { usePathname, useRouter } from 'next/navigation';
 import { useLocalUser } from '@/lib/useLocalUser';
+import { normalizeClinicRole } from '@/lib/document-rbac';
 
 export default function AppShell({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -38,13 +39,12 @@ export default function AppShell({ children }) {
     );
   }
 
-  const rawRole = user?.role ? String(user.role).toLowerCase().trim() : null;
-  const role = rawRole === 'reception' ? 'receptionist' : rawRole;
+  const role = user?.role ? normalizeClinicRole(user.role) : null;
 
-  // Strict route-based authorization check matching user role
+  // Strict route-based authorization check matching normalized user role
   const isAuthorized = () => {
     if (!role) return true; // Wait for localStorage user snapshot; middleware guards unauthenticated sessions
-    if (role === 'admin' || role === 'super_admin' || role === 'doctor') {
+    if (role === 'admin' || role === 'super_admin') {
       return true;
     }
 
@@ -53,7 +53,7 @@ export default function AppShell({ children }) {
     }
 
     if (pathname.startsWith('/reports/follow-ups') || pathname.startsWith('/reports/reminders')) {
-      return false;
+      return role === 'doctor';
     }
 
     if (pathname.startsWith('/dashboard/revenue') || pathname.startsWith('/reports/outstanding')) {
@@ -61,19 +61,19 @@ export default function AppShell({ children }) {
     }
 
     if (pathname.startsWith('/expenses')) {
-      return role === 'accountant' || role === 'dentist';
+      return role === 'accountant';
     }
 
     if (pathname.startsWith('/inventory')) {
-      return role === 'dentist' || role === 'assistant';
+      return role === 'doctor' || role === 'assistant';
     }
 
     if (pathname.startsWith('/appointments')) {
-      return role === 'dentist' || role === 'receptionist' || role === 'assistant';
+      return role === 'doctor' || role === 'receptionist' || role === 'assistant';
     }
 
     if (pathname.startsWith('/documents')) {
-      return role === 'dentist' || role === 'receptionist' || role === 'accountant';
+      return role === 'doctor' || role === 'receptionist' || role === 'accountant';
     }
 
     // Core operational routes (/, /patients, /notifications)

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireDocumentPermission } from '@/lib/document-api-auth';
 import { generateDischargeAndReceiptPDF } from '@/lib/discharge-pdf';
-import { validateReceiptItems } from '@/lib/document-helpers';
+import { buildDocumentFilename, validateReceiptItems } from '@/lib/document-helpers';
 
 export async function POST(request) {
   try {
@@ -31,7 +31,11 @@ export async function POST(request) {
       sectionOrder: body.sectionOrder,
     });
 
-    const filename = `victoria-dental-${documentType}.pdf`;
+    const filename = buildDocumentFilename(documentType, {
+      fileNumber: body.patient?.fileNumber,
+      documentNumber: body.documentNumber,
+      documentDate: body.documentDate,
+    });
     const disposition = body.download ? `attachment; filename="${filename}"` : `inline; filename="${filename}"`;
 
     return new NextResponse(pdfBuffer, {

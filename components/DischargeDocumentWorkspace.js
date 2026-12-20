@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import A4DocumentPreview from './A4DocumentPreview';
+import { useLocalUser } from '@/lib/useLocalUser';
+import { getDocumentPermissions } from '@/lib/document-rbac';
 import {
+  buildDocumentFilename,
   DEFAULT_SECTION_ORDER,
   detectPatientContradictions,
   formatDisplayDate,
@@ -35,7 +38,12 @@ function multilineToList(val) {
 }
 
 export default function DischargeDocumentWorkspace({ initialPatientId = '', initialDocId = '' }) {
-  const [user, setUser] = useState(null);
+  const user = useLocalUser();
+  const perms = useMemo(() => getDocumentPermissions(user?.role), [user?.role]);
+  const userRole = perms.role;
+  const isAccountant = userRole === 'accountant';
+  const isDoctorOrAdmin = perms.canEditClinical;
+  const isReceptionist = userRole === 'receptionist';
 
   // Patient search & selection
   const [searchQuery, setSearchQuery] = useState('');
@@ -77,6 +85,8 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
     { description: 'Consultation', quantity: '1', unitPrice: '300', amount: '' },
   ]);
   const [manualTotal, setManualTotal] = useState('');
+  const [paymentDetails, setPaymentDetails] = useState({ status: '', method: '', reference: '' });
+  const [approveClinical, setApproveClinical] = useState(false);
 
   // AI review & editing state
   const [isFormattingAI, setIsFormattingAI] = useState(false);
@@ -99,28 +109,23 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
 
   // Action states
   const [isSaving, setIsSaving] = useState(false);
-  const [isDownloading, setIsDownloading] = useState(false);
+  const [isDeletingId, setIsDeletingId] = useState('');
+  const [downloadingPart, setDownloadingPart] = useState(''); // '' | 'both' | 'discharge_summary' | 'receipt'
   const [isPrinting, setIsPrinting] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
 
-  const userRole = String(user?.role || '').toLowerCase().trim();
-  const isAccountant = userRole === 'accountant';
-  const isDoctorOrAdmin = ['admin', 'super_admin', 'doctor', 'dentist'].includes(userRole);
-
+  const roleInitializedRef = useRef(false);
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('user');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        setUser(parsed);
-        if (String(parsed?.role || '').toLowerCase().trim() === 'accountant') {
-          setDocumentType('receipt');
-        }
-      }
-    } catch {
-      // ignore
+    if (!userRole || roleInitializedRef.current) return;
+    roleInitializedRef.current = true;
+    if (userRole === 'accountant') {
+      setDocumentType('receipt');
+      setPreviewTab('all');
+    } else if (userRole === 'receptionist' && !initialDocId) {
+      setDocumentType('receipt');
+      setPreviewTab('all');
     }
-  }, []);
+  }, [userRole, initialDocId]);
 
   const markDirty = useCallback(() => {
     setIsDirtySinceSave(true);
@@ -164,6 +169,7 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
     setSearchQuery('');
     setActiveSavedDoc(null);
     setAiResult(null);
+    setApproveClinical(false);
     setDocsPage(1);
     markDirty();
     setIsLoadingPatient(true);
@@ -284,18 +290,7 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
       fileNumber: doc.patient_snapshot?.fileNumber || doc.file_number || '',
       phone: doc.patient_snapshot?.phone || '',
     });
-    setDocumentType(doc.document_type || 'both');
-    setLanguage(doc.language || 'en');
-    setDocumentDate(doc.document_date || new Date().toISOString().split('T')[0]);
-    setClinicalForm({
-      chiefComplaint: doc.clinical_data?.chiefComplaint || '',
-      diagnosis: listToMultiline(doc.clinical_data?.diagnosis),
-      advisedTreatmentPlan: listToMultiline(doc.clinical_data?.advisedTreatmentPlan),
-      treatmentDone: listToMultiline(doc.clinical_data?.treatmentDone),
-    });
-    if (Array.isArray(doc.clinical_data?.sectionOrder) && doc.clinical_data.sectionOrder.length === 4) {
-      setSectionOrder(doc.clinical_data.sectionOrder);
-    }
+
     const items = Array.isArray(doc.receipt_data?.items) ? doc.receipt_data.items : [];
     setReceiptItems(
       items.length > 0
@@ -308,10 +303,52 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
         : [{ description: '', quantity: '1', unitPrice: '', amount: '' }]
     );
     setManualTotal('');
+    setPaymentDetails({
+      status: doc.receipt_data?.paymentDetails?.status || '',
+      method: doc.receipt_data?.paymentDetails?.method || '',
+      reference: doc.receipt_data?.paymentDetails?.reference || '',
+    });
+    setDocumentDate(doc.document_date || new Date().toISOString().split('T')[0]);
+    setLanguage(doc.language || 'en');
+    setAiResult(null);
+
+    if (isAccountant) {
+      setDocumentType('receipt');
+      setClinicalForm({
+        chiefComplaint: '',
+        diagnosis: '',
+        advisedTreatmentPlan: '',
+        treatmentDone: '',
+      });
+      setApproveClinical(false);
+      if (doc.document_type === 'receipt') {
+        setActiveSavedDoc(doc);
+        setVersionHistory(versions);
+        setIsDirtySinceSave(false);
+        setStatusMessage({ type: 'info', text: `Loaded Receipt ${doc.document_number} (v${doc.version}).` });
+      } else {
+        setActiveSavedDoc(null);
+        setVersionHistory([]);
+        setIsDirtySinceSave(true);
+        setStatusMessage({ type: 'info', text: `Loaded itemized charges from ${doc.document_number} into a new Receipt draft.` });
+      }
+      return;
+    }
+
+    setDocumentType(doc.document_type || 'both');
+    setClinicalForm({
+      chiefComplaint: doc.clinical_data?.chiefComplaint || '',
+      diagnosis: listToMultiline(doc.clinical_data?.diagnosis),
+      advisedTreatmentPlan: listToMultiline(doc.clinical_data?.advisedTreatmentPlan),
+      treatmentDone: listToMultiline(doc.clinical_data?.treatmentDone),
+    });
+    if (Array.isArray(doc.clinical_data?.sectionOrder) && doc.clinical_data.sectionOrder.length === 4) {
+      setSectionOrder(doc.clinical_data.sectionOrder);
+    }
+    setApproveClinical(doc.clinical_data?.approval?.status === 'approved');
     setActiveSavedDoc(doc);
     setVersionHistory(versions);
     setIsDirtySinceSave(false);
-    setAiResult(null);
     setStatusMessage({ type: 'info', text: `Loaded ${doc.document_number} (v${doc.version}). Editing will save as next version.` });
   }
 
@@ -401,7 +438,7 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
         }
       }
     });
-    if (doneLines.length) {
+    if (doneLines.length && isDoctorOrAdmin && !(isDoctorApprovedDoc && !isDoctorOrAdmin)) {
       setClinicalForm((prev) => ({
         ...prev,
         treatmentDone: prev.treatmentDone ? `${prev.treatmentDone}\n${doneLines.join('\n')}` : doneLines.join('\n'),
@@ -413,7 +450,12 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
         return [...cleaned, ...newReceiptRows];
       });
     }
-    setStatusMessage({ type: 'info', text: `Imported ${doneLines.length} treatment entries from patient history.` });
+    setStatusMessage({
+      type: 'info',
+      text: isDoctorOrAdmin
+        ? `Imported ${doneLines.length} treatment entries from patient history.`
+        : `Imported ${newReceiptRows.length} itemized charges into Receipt (clinical sections kept locked).`,
+    });
   };
 
   // AI Correct & Format
@@ -426,6 +468,8 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
       receiptItems: receiptItems.map((r) => ({ ...r })),
     });
 
+    const isApprovedLocked = activeSavedDoc?.clinical_data?.approval?.status === 'approved';
+    const clinicalLockedForRole = !perms.canEditClinical;
     try {
       const res = await fetch('/api/documents/ai-format', {
         method: 'POST',
@@ -433,8 +477,16 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
         body: JSON.stringify({
           documentType,
           language,
+          clinicalLocked: clinicalLockedForRole && isApprovedLocked,
           patient: patientForm,
-          clinical: clinicalForm,
+          clinical: clinicalLockedForRole
+            ? {
+                chiefComplaint: isApprovedLocked ? '' : clinicalForm.chiefComplaint,
+                diagnosis: '',
+                advisedTreatmentPlan: '',
+                treatmentDone: isApprovedLocked ? '' : clinicalForm.treatmentDone,
+              }
+            : clinicalForm,
           receiptItems: receiptItems.map((r) => ({
             description: r.description,
             quantity: r.quantity !== '' ? Number(r.quantity) : null,
@@ -454,12 +506,22 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
           ...prev,
           name: data.formatted.patientName || prev.name,
         }));
-        setClinicalForm({
-          chiefComplaint: data.formatted.clinical?.chiefComplaint || '',
-          diagnosis: listToMultiline(data.formatted.clinical?.diagnosis),
-          advisedTreatmentPlan: listToMultiline(data.formatted.clinical?.advisedTreatmentPlan),
-          treatmentDone: listToMultiline(data.formatted.clinical?.treatmentDone),
-        });
+        if (!clinicalLockedForRole) {
+          setClinicalForm({
+            chiefComplaint: data.formatted.clinical?.chiefComplaint || '',
+            diagnosis: listToMultiline(data.formatted.clinical?.diagnosis),
+            advisedTreatmentPlan: listToMultiline(data.formatted.clinical?.advisedTreatmentPlan),
+            treatmentDone: listToMultiline(data.formatted.clinical?.treatmentDone),
+          });
+        } else if (!isApprovedLocked) {
+          setClinicalForm((prev) => ({
+            ...prev,
+            chiefComplaint: data.formatted.clinical?.chiefComplaint || prev.chiefComplaint,
+            treatmentDone: data.formatted.clinical?.treatmentDone?.length
+              ? listToMultiline(data.formatted.clinical.treatmentDone)
+              : prev.treatmentDone,
+          }));
+        }
         if (Array.isArray(data.formatted.receiptItems) && data.formatted.receiptItems.length > 0) {
           setReceiptItems(
             data.formatted.receiptItems.map((it) => ({
@@ -529,11 +591,43 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
       amount: r.amount !== '' ? Number(r.amount) : null,
     })),
     manualTotal: manualTotal !== '' ? Number(manualTotal) : null,
+    approveClinical: perms.canApproveClinical ? approveClinical : false,
+    paymentDetails:
+      paymentDetails.status || paymentDetails.method || paymentDetails.reference
+        ? paymentDetails
+        : undefined,
     parentDocumentId: activeSavedDoc?.id || null,
     documentGroupId: activeSavedDoc?.document_group_id || null,
     idempotencyKey,
     ...extra,
   });
+
+  const isDoctorApprovedDoc = activeSavedDoc?.clinical_data?.approval?.status === 'approved';
+  const canSaveCurrentMode = !(isReceptionist && documentType === 'discharge_summary');
+
+  const handleDeleteDocument = async (doc) => {
+    if (!perms.canDeleteDocuments || !doc?.id) return;
+    if (typeof window !== 'undefined' && !window.confirm(`Delete ${doc.document_number} (v${doc.version || 1})? This cannot be undone.`)) {
+      return;
+    }
+    setIsDeletingId(doc.id);
+    setStatusMessage(null);
+    try {
+      const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to delete document');
+      if (activeSavedDoc?.id === doc.id) {
+        setActiveSavedDoc(null);
+      }
+      setSavedDocuments((prev) => prev.filter((item) => item.id !== doc.id));
+      setDocsTotal((prev) => Math.max(0, prev - 1));
+      setStatusMessage({ type: 'success', text: `Deleted ${doc.document_number} (v${doc.version || 1}).` });
+    } catch (err) {
+      setStatusMessage({ type: 'error', text: err.message });
+    } finally {
+      setIsDeletingId('');
+    }
+  };
 
   // Save to Patient Records (Supabase + Version History + Idempotency)
   const handleSaveToRecords = async () => {
@@ -576,27 +670,53 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
     }
   };
 
-  // Download PDF
-  const handleDownloadPDF = async () => {
-    if ((documentType === 'receipt' || documentType === 'both') && receiptValidation.hasMismatch) {
+  // Download PDF (Supports independent single-page Summary, single-page Receipt, or complete 2-page PDF)
+  const handleDownloadPDF = async (targetType = documentType) => {
+    const resolvedType =
+      isAccountant ? 'receipt' : ['discharge_summary', 'receipt', 'both'].includes(targetType) ? targetType : 'both';
+
+    if ((resolvedType === 'discharge_summary' || resolvedType === 'both') && !perms.canAccessClinicalSummary) {
+      setStatusMessage({ type: 'error', text: 'Your role can only download Receipts.' });
+      return;
+    }
+    if ((resolvedType === 'receipt' || resolvedType === 'both') && receiptValidation.hasMismatch) {
       setStatusMessage({ type: 'error', text: 'Please resolve receipt arithmetic mismatch before downloading PDF.' });
       return;
     }
-    setIsDownloading(true);
+
+    setDownloadingPart(resolvedType);
     setStatusMessage(null);
     try {
       let blob;
-      let filename = `victoria-dental-${documentType}.pdf`;
-      if (activeSavedDoc && !isDirtySinceSave) {
-        const res = await fetch(`/api/documents/${activeSavedDoc.id}/pdf?download=true`);
-        if (!res.ok) throw new Error('Failed to download saved PDF');
+      const filename = buildDocumentFilename(resolvedType, {
+        fileNumber: patientForm.fileNumber,
+        documentNumber: activeSavedDoc?.document_number,
+        documentDate,
+      });
+
+      const canUseSavedEndpoint =
+        activeSavedDoc &&
+        !isDirtySinceSave &&
+        (activeSavedDoc.document_type === 'both' || activeSavedDoc.document_type === resolvedType);
+
+      if (canUseSavedEndpoint) {
+        const res = await fetch(
+          `/api/documents/${encodeURIComponent(activeSavedDoc.id)}/pdf?download=true&part=${encodeURIComponent(resolvedType)}`
+        );
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || 'Failed to download saved PDF');
+        }
         blob = await res.blob();
-        filename = `${activeSavedDoc.document_number}.pdf`;
       } else {
+        const payload = buildPayload({
+          documentType: resolvedType,
+          download: true,
+        });
         const res = await fetch('/api/documents/preview-pdf', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildPayload({ download: true })),
+          body: JSON.stringify(payload),
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
@@ -615,7 +735,7 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
     } catch (err) {
       setStatusMessage({ type: 'error', text: err.message });
     } finally {
-      setIsDownloading(false);
+      setDownloadingPart('');
     }
   };
 
@@ -701,16 +821,25 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
           <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>
             Discharge Summary &amp; Receipt Generator
           </h1>
-          <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.9rem', marginTop: '4px' }}>
-            AI clinical formatting, bilingual English/Tamil support, and official Victoria Dental Care A4 PDFs
-          </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+            <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.9rem', margin: 0 }}>
+              AI clinical formatting, bilingual English/Tamil support, and official Victoria Dental Care A4 PDFs
+            </p>
+            {userRole && (
+              <span className="badge badge-info" style={{ fontSize: '0.72rem' }}>
+                Role: {perms.roleLabel}
+                {isAccountant ? ' (Receipts Only)' : isReceptionist ? ' (Admin & Receipts)' : isDoctorOrAdmin ? (perms.canDeleteDocuments ? ' (Full Admin Access)' : ' (Clinical Author & Approver)') : ''}
+              </span>
+            )}
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <div className="vdc-doc-actions">
           <button
             type="button"
             className="btn btn-primary"
             onClick={handleAICorrect}
-            disabled={isFormattingAI}
+            disabled={isFormattingAI || (isReceptionist && documentType === 'discharge_summary')}
+            title={isReceptionist && documentType === 'discharge_summary' ? 'AI clinical summary formatting requires Doctor/Admin access' : 'Format notes and receipts with clinical AI'}
           >
             {isFormattingAI ? 'Formatting...' : '✨ AI Correct & Format'}
           </button>
@@ -718,18 +847,47 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
             type="button"
             className="btn btn-secondary"
             onClick={handleSaveToRecords}
-            disabled={isSaving || !selectedPatient}
-            title={!selectedPatient ? 'Select a patient first to save' : 'Save to Supabase patient records'}
+            disabled={isSaving || !selectedPatient || !canSaveCurrentMode}
+            title={
+              !selectedPatient
+                ? 'Select a patient first to save'
+                : !canSaveCurrentMode
+                ? 'Only a Doctor or Admin can save clinical-only discharge summaries'
+                : 'Save to Supabase patient records'
+            }
           >
-            {isSaving ? 'Saving...' : '💾 Save to Patient Records'}
+            {isSaving ? 'Saving...' : isAccountant ? '💾 Save Receipt' : '💾 Save to Patient Records'}
           </button>
+          {perms.canAccessClinicalSummary && (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleDownloadPDF('both')}
+                disabled={Boolean(downloadingPart)}
+                title="Download complete 2-page PDF (Discharge Summary + Receipt)"
+              >
+                {downloadingPart === 'both' ? 'Generating...' : '⬇️ Download PDF (Both Pages)'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleDownloadPDF('discharge_summary')}
+                disabled={Boolean(downloadingPart)}
+                title="Download only Page 1 (Discharge Summary)"
+              >
+                {downloadingPart === 'discharge_summary' ? 'Generating...' : '📄 Download Discharge Summary'}
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={handleDownloadPDF}
-            disabled={isDownloading}
+            onClick={() => handleDownloadPDF('receipt')}
+            disabled={Boolean(downloadingPart)}
+            title="Download only Page 2 (Itemized Receipt)"
           >
-            {isDownloading ? 'Generating...' : '⬇️ Download PDF'}
+            {downloadingPart === 'receipt' ? 'Generating...' : '🧾 Download Receipt'}
           </button>
           <button
             type="button"
@@ -969,7 +1127,7 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   {[
                     { id: 'both', label: 'Both Pages', disabled: isAccountant },
-                    { id: 'discharge_summary', label: 'Summary Only', disabled: isAccountant },
+                    { id: 'discharge_summary', label: 'Summary Only', disabled: !perms.canCreateSummary && documentType !== 'discharge_summary' },
                     { id: 'receipt', label: 'Receipt Only', disabled: false },
                   ]
                     .filter((m) => !m.disabled)
@@ -1036,7 +1194,7 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
                 ✏️ Edit Before Generating (Live Editing Enabled)
               </label>
 
-              {patientTreatments.length > 0 && (documentType === 'discharge_summary' || documentType === 'both') && (
+              {patientTreatments.length > 0 && perms.canImportTreatments && (
                 <button type="button" className="btn btn-sm btn-secondary" onClick={handleImportTreatments}>
                   🦷 Import Treatments ({patientTreatments.length})
                 </button>
@@ -1093,24 +1251,59 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
           )}
 
           {/* 4. Discharge Summary Clinical Fields */}
-          {(documentType === 'discharge_summary' || documentType === 'both') && (
+          {!isAccountant && (documentType === 'discharge_summary' || documentType === 'both') && (
             <div className="glass-card-flat" style={{ padding: 'var(--space-md)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div className="flex-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
-                <h2 style={{ fontSize: '1rem', fontWeight: 700 }}>2. Discharge Summary Clinical Notes</h2>
-                {isDoctorOrAdmin && (
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', color: 'var(--color-text-secondary)', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={allowCustomOrder}
-                      onChange={(e) => setAllowCustomOrder(e.target.checked)}
-                    />
-                    Doctor Section Order Override
-                  </label>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h2 style={{ fontSize: '1rem', fontWeight: 700, margin: 0 }}>2. Discharge Summary Clinical Notes</h2>
+                  {isDoctorApprovedDoc ? (
+                    <span className="badge" style={{ background: 'var(--color-success-light)', color: 'var(--color-success)', fontSize: '0.72rem' }}>
+                      ✅ Approved by {activeSavedDoc?.clinical_data?.approval?.approvedByName || 'Doctor'}
+                    </span>
+                  ) : (
+                    <span className="badge" style={{ fontSize: '0.72rem' }}>
+                      ⏳ Pending Doctor Approval
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                  {perms.canApproveClinical && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 600, color: 'var(--color-accent)', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={approveClinical}
+                        onChange={(e) => {
+                          markDirty();
+                          setApproveClinical(e.target.checked);
+                        }}
+                      />
+                      ✓ Doctor Approval
+                    </label>
+                  )}
+                  {isDoctorOrAdmin && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', color: 'var(--color-text-secondary)', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={allowCustomOrder}
+                        onChange={(e) => setAllowCustomOrder(e.target.checked)}
+                      />
+                      Doctor Section Order Override
+                    </label>
+                  )}
+                </div>
               </div>
+
+              {!perms.canEditClinical && (
+                <div style={{ padding: '8px 12px', borderRadius: '8px', background: 'var(--color-accent-light)', fontSize: '0.78rem', color: 'var(--color-text-primary)' }}>
+                  🔒 Clinical diagnoses and treatment plans require Doctor or Admin authorization. You may update patient details, prepare receipts, and print/download authorized documents.
+                </div>
+              )}
 
               {sectionOrder.map((key, idx) => {
                 const isComplaint = key === 'chiefComplaint';
+                const fieldLockedForRole =
+                  !perms.canEditClinical &&
+                  (key === 'diagnosis' || key === 'advisedTreatmentPlan' || isDoctorApprovedDoc);
                 const placeholderMap = {
                   chiefComplaint: 'e.g. Patient complains of pain in lower left back tooth region of jaw',
                   diagnosis: 'e.g. 1.Chronic pulpitis',
@@ -1123,6 +1316,11 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
                     <div className="flex-between" style={{ marginBottom: '4px' }}>
                       <label style={{ marginBottom: 0, fontSize: '0.8rem', fontWeight: 600 }}>
                         {SECTION_LABELS[key]}
+                        {fieldLockedForRole && (
+                          <span style={{ marginLeft: '8px', fontSize: '0.7rem', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
+                            (Doctor/Admin only)
+                          </span>
+                        )}
                       </label>
                       {allowCustomOrder && isDoctorOrAdmin && (
                         <div style={{ display: 'flex', gap: '4px' }}>
@@ -1138,10 +1336,11 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
                     <textarea
                       className="input-field"
                       rows={isComplaint ? 2 : 3}
-                      disabled={!editModeEnabled}
+                      disabled={!editModeEnabled || fieldLockedForRole}
                       placeholder={placeholderMap[key]}
                       value={clinicalForm[key]}
                       onChange={(e) => {
+                        if (fieldLockedForRole) return;
                         markDirty();
                         setClinicalForm({ ...clinicalForm, [key]: e.target.value });
                       }}
@@ -1244,6 +1443,68 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
                   Calculated Total: {formatIndianCurrency(receiptValidation.computedTotal)}
                 </div>
               </div>
+
+              {/* Payment Status & Method (optional, for Receptionist / Accountant / Admin / Doctor) */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                  gap: '8px',
+                  paddingTop: '8px',
+                  borderTop: '1px dashed var(--color-border)',
+                }}
+              >
+                <div className="input-group" style={{ marginBottom: 0 }}>
+                  <label style={{ fontSize: '0.72rem' }}>Payment Status</label>
+                  <select
+                    className="input-field"
+                    disabled={!editModeEnabled}
+                    value={paymentDetails.status}
+                    onChange={(e) => {
+                      markDirty();
+                      setPaymentDetails({ ...paymentDetails, status: e.target.value });
+                    }}
+                  >
+                    <option value="">Not specified</option>
+                    <option value="Paid">Paid</option>
+                    <option value="Partial">Partially Paid</option>
+                    <option value="Pending">Pending</option>
+                  </select>
+                </div>
+                <div className="input-group" style={{ marginBottom: 0 }}>
+                  <label style={{ fontSize: '0.72rem' }}>Payment Method</label>
+                  <select
+                    className="input-field"
+                    disabled={!editModeEnabled}
+                    value={paymentDetails.method}
+                    onChange={(e) => {
+                      markDirty();
+                      setPaymentDetails({ ...paymentDetails, method: e.target.value });
+                    }}
+                  >
+                    <option value="">Not specified</option>
+                    <option value="Cash">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="Card">Card</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cheque">Cheque</option>
+                  </select>
+                </div>
+                <div className="input-group" style={{ marginBottom: 0 }}>
+                  <label style={{ fontSize: '0.72rem' }}>Payment Reference</label>
+                  <input
+                    type="text"
+                    className="input-field"
+                    disabled={!editModeEnabled}
+                    placeholder="UPI / Txn Ref"
+                    value={paymentDetails.reference}
+                    onChange={(e) => {
+                      markDirty();
+                      setPaymentDetails({ ...paymentDetails, reference: e.target.value });
+                    }}
+                  />
+                </div>
+              </div>
             </div>
           )}
 
@@ -1299,11 +1560,26 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
                           <span className="badge" style={{ fontSize: '0.68rem', marginLeft: '4px' }}>
                             {doc.language?.toUpperCase() || 'EN'}
                           </span>
+                          {doc.document_type !== 'receipt' && doc.clinical_data?.approval?.status === 'approved' && (
+                            <span
+                              className="badge"
+                              style={{
+                                fontSize: '0.68rem',
+                                marginLeft: '4px',
+                                background: 'var(--color-success-light)',
+                                color: 'var(--color-success)',
+                              }}
+                            >
+                              ✓ Doctor Approved
+                            </span>
+                          )}
                         </div>
                         <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
                           {doc.patient_snapshot?.name || 'Patient'} • {formatDisplayDate(doc.document_date)} •{' '}
                           {doc.document_type === 'both'
-                            ? 'Summary + Receipt'
+                            ? isAccountant
+                              ? 'Receipt Portion'
+                              : 'Summary + Receipt'
                             : doc.document_type === 'receipt'
                             ? 'Receipt'
                             : 'Discharge Summary'}
@@ -1324,7 +1600,7 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
                           className="btn btn-sm btn-secondary"
                           onClick={() => loadSavedDocumentIntoEditor(doc)}
                         >
-                          ✏️ Edit / New Version
+                          {isAccountant ? '✏️ Load Receipt' : '✏️ Edit / New Version'}
                         </button>
                         <a
                           href={`/api/documents/${doc.id}/pdf?download=true`}
@@ -1333,6 +1609,18 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
                         >
                           ⬇️ PDF
                         </a>
+                        {perms.canDeleteDocuments && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            style={{ color: 'var(--color-danger)' }}
+                            disabled={isDeletingId === doc.id}
+                            onClick={() => handleDeleteDocument(doc)}
+                            title="Delete saved document (Admin only)"
+                          >
+                            {isDeletingId === doc.id ? '...' : '🗑️'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1476,6 +1764,12 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
       )}
 
       <style jsx>{`
+        .vdc-doc-actions {
+          display: flex;
+          gap: 8px;
+          flex-wrap: wrap;
+          align-items: center;
+        }
         .vdc-doc-workspace-grid {
           display: grid;
           grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
@@ -1511,6 +1805,10 @@ export default function DischargeDocumentWorkspace({ initialPatientId = '', init
           }
         }
         @media (max-width: 640px) {
+          .vdc-doc-actions > button {
+            flex: 1 1 calc(50% - 4px);
+            justify-content: center;
+          }
           .vdc-receipt-row {
             grid-template-columns: 1fr 1fr;
           }

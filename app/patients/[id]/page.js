@@ -1054,13 +1054,15 @@ export default function PatientProfile({ params }) {
             >
               📅 + Add Appointment
             </Link>
-            <Link
-              href={`/documents?patientId=${patient.id}`}
-              className="btn btn-secondary"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-            >
-              📄 Discharge &amp; Receipt
-            </Link>
+            {(!user || (user.role || '').toLowerCase() !== 'assistant') && (
+              <Link
+                href={`/documents?patientId=${patient.id}`}
+                className="btn btn-secondary"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                📄 {(user?.role || '').toLowerCase() === 'accountant' ? 'Receipt Generator' : 'Discharge & Receipt'}
+              </Link>
+            )}
             <button className="btn btn-secondary" onClick={() => setShowEditModal(true)}>Edit Profile</button>
           </div>
         </div>
@@ -1080,12 +1082,12 @@ export default function PatientProfile({ params }) {
           if (!user) return true; // Show all until user loads
           const role = user.role ? user.role.toLowerCase() : '';
 
-          if (role === 'admin' || role === 'super_admin' || role === 'doctor') return true;
+          if (role === 'admin' || role === 'super_admin') return true;
+          if (role === 'doctor' || role === 'dentist') {
+            return ['overview', 'treatments', 'prescriptions', 'documents', 'photos', 'followups'].includes(tab.id);
+          }
           if (role === 'receptionist' || role === 'reception') {
             return ['overview', 'documents', 'followups'].includes(tab.id);
-          }
-          if (role === 'dentist') {
-            return ['overview', 'treatments', 'prescriptions', 'documents', 'photos', 'followups'].includes(tab.id);
           }
           if (role === 'accountant') {
             return ['overview', 'billing', 'documents'].includes(tab.id);
@@ -1578,7 +1580,7 @@ export default function PatientProfile({ params }) {
             <div className="flex-between" style={{ marginBottom: 'var(--space-md)', flexWrap: 'wrap', gap: '8px' }}>
               <h2 className="section-title">Discharge Summaries &amp; Receipts</h2>
               <Link href={`/documents?patientId=${patient.id}`} className="btn btn-primary btn-sm">
-                + New Discharge Summary / Receipt
+                {(user?.role || '').toLowerCase() === 'accountant' ? '+ New Receipt' : '+ New Discharge Summary / Receipt'}
               </Link>
             </div>
             {(data.dischargeDocuments || []).length > 0 ? (

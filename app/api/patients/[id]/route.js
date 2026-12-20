@@ -2,6 +2,7 @@ import { getServerDB } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { isDischargeDocPrescriptionRow, listDischargeDocuments } from '@/lib/discharge-documents-store';
 import { requireModulePermission } from '@/lib/api-auth';
+import { normalizeClinicRole, redactDocumentForRole } from '@/lib/document-rbac';
 import { invalidateClinicCache } from '@/lib/server-cache';
 
 function calculateAge(dobString) {
@@ -19,7 +20,7 @@ function calculateAge(dobString) {
 
 export async function GET(request, { params }) {
   try {
-    const { errorResponse } = await requireModulePermission(request, 'patients', 'view');
+    const { user, errorResponse } = await requireModulePermission(request, 'patients', 'view');
     if (errorResponse) return errorResponse;
 
     const { id } = await params;
@@ -71,8 +72,23 @@ export async function GET(request, { params }) {
     ]);
 
     const prescriptions = (rawPrescriptions || []).filter(rx => !isDischargeDocPrescriptionRow(rx));
+    const role = normalizeClinicRole(user?.role);
+    const safeDischargeDocs = role === 'accountant'
+      ? (dischargeDocuments || [])
+          .filter(d => d.document_type !== 'discharge_summary')
+          .map(d => redactDocumentForRole(d, role))
+      : role === 'assistant'
+      ? []
+      : (dischargeDocuments || []);
 
-    return NextResponse.json({ ...patientData, appointments, treatments, prescriptions, dischargeDocuments, payments });
+    return NextResponse.json({
+      ...patientData,
+      appointments,
+      treatments,
+      prescriptions,
+      dischargeDocuments: safeDischargeDocs,
+      payments,
+    });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

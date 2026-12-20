@@ -3,6 +3,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useLocalUser } from '@/lib/useLocalUser';
+import { normalizeClinicRole } from '@/lib/document-rbac';
 
 const allNavItems = [
   { label: 'Dashboard', href: '/', icon: '📊' },
@@ -25,19 +26,28 @@ export default function Sidebar({ isOpen, onClose }) {
   const user = useLocalUser();
   const userRole = user?.role || null;
 
-  const role = userRole ? String(userRole).toLowerCase().trim() : null;
+  const role = userRole ? normalizeClinicRole(userRole) : null;
 
-  // Filter items based on user role restrictions
+  // Filter items based on normalized user role restrictions
   const navItems = allNavItems.filter((item) => {
-    if (!role || role === 'admin' || role === 'super_admin' || role === 'doctor' || role === 'staff') {
+    if (!role) return ['Dashboard', 'Patients', 'Discharge & Receipts', 'Appointments', 'Notifications'].includes(item.label);
+    if (role === 'admin' || role === 'super_admin') {
       return true;
     }
-
-    if (role === 'receptionist' || role === 'reception') {
-      return ['Dashboard', 'Patients', 'Discharge & Receipts', 'Appointments', 'Notifications'].includes(item.label);
+    if (role === 'doctor') {
+      return [
+        'Dashboard',
+        'Patients',
+        'Discharge & Receipts',
+        'Appointments',
+        'Follow-Ups & Insights',
+        'Reminders History',
+        'Inventory',
+        'Notifications',
+      ].includes(item.label);
     }
-    if (role === 'dentist') {
-      return ['Dashboard', 'Patients', 'Discharge & Receipts', 'Appointments', 'Inventory', 'Expenses', 'Notifications'].includes(item.label);
+    if (role === 'receptionist') {
+      return ['Dashboard', 'Patients', 'Discharge & Receipts', 'Appointments', 'Notifications'].includes(item.label);
     }
     if (role === 'accountant') {
       return ['Dashboard', 'Revenue', 'Patients', 'Discharge & Receipts', 'Outstanding Dues', 'Expenses', 'Notifications'].includes(item.label);
@@ -46,8 +56,7 @@ export default function Sidebar({ isOpen, onClose }) {
       return ['Dashboard', 'Patients', 'Appointments', 'Inventory', 'Notifications'].includes(item.label);
     }
 
-    // Default fallback so sidebar menu items never get hidden completely
-    return true;
+    return ['Dashboard', 'Notifications'].includes(item.label);
   });
 
   return (

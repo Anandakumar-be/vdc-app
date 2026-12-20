@@ -454,9 +454,277 @@ async function runLiveApiTests(baseUrl) {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${adminToken}` },
   });
+
+  // Test 14: Multi-Role RBAC & Clinical Approval Safety (Admin, Doctor, Dentist, Receptionist, Accountant, Assistant)
+  const doctorToken = generateToken({ id: 'test-doc', username: 'dr_ezhil', name: 'Dr. Ezhil', role: 'doctor' });
+  const dentistToken = generateToken({ id: 'test-dent', username: 'dent1', name: 'Dr. Dentist', role: 'dentist' });
+
+  // 14a. Doctor creates & approves a combined Discharge Summary + Receipt
+  const docCreateRes = await fetch(`${baseUrl}/api/documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${doctorToken}` },
+    body: JSON.stringify({
+      ...createPayload,
+      approveClinical: true,
+      idempotencyKey: `${idempKey}-doc-approve`,
+    }),
+  });
+  assert.equal(docCreateRes.status, 201, 'Doctor must be able to create and approve combined document');
+  const docApproved = (await docCreateRes.json()).document;
+  assert.equal(docApproved.clinical_data?.approval?.status, 'approved');
+  assert.equal(docApproved.clinical_data?.approval?.approvedByName, 'Dr. Ezhil');
+
+  // Dentist role also has clinical authoring/approval & patient access, blocked from admin-only endpoints
+  const dentAiRes = await fetch(`${baseUrl}/api/documents/ai-format`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dentistToken}` },
+    body: JSON.stringify({ documentType: 'discharge_summary', language: 'en', clinical: { chiefComplaint: 'pain 36' } }),
+  });
+  assert.equal(dentAiRes.status, 200);
+
+  const docDelAttempt = await fetch(`${baseUrl}/api/documents/${docApproved.id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${doctorToken}` },
+  });
+  assert.equal(docDelAttempt.status, 403, 'Doctor cannot delete saved documents (Admin only)');
+  const docSettingsAttempt = await fetch(`${baseUrl}/api/settings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${doctorToken}` },
+    body: JSON.stringify({ clinic_name: 'Hacked' }),
+  });
+  assert.equal(docSettingsAttempt.status, 403, 'Doctor cannot modify admin settings');
+  const docRevAttempt = await fetch(`${baseUrl}/api/dashboard/revenue`, {
+    headers: { Authorization: `Bearer ${doctorToken}` },
+  });
+  assert.equal(docRevAttempt.status, 403, 'Doctor cannot access admin financial revenue dashboard');
+
+  // 14b. Receptionist: allowed to search patients, prepare/save receipts, update receipt on approved combined doc while preserving clinical diagnosis/approval,
+  // but BLOCKED from approving clinical content, saving standalone discharge_summary, or altering doctor-approved diagnoses
+  const recPatSearch = await fetch(`${baseUrl}/api/patients?search=5251&compact=true&limit=5`, {
+    headers: { Authorization: `Bearer ${receptionToken}` },
+  });
+  assert.equal(recPatSearch.status, 200);
+
+  const recDsCreate = await fetch(`${baseUrl}/api/documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${receptionToken}` },
+    body: JSON.stringify({
+      ...createPayload,
+      documentType: 'discharge_summary',
+      idempotencyKey: `${idempKey}-rec-ds`,
+      receiptItems: [],
+    }),
+  });
+  assert.equal(recDsCreate.status, 403, 'Receptionist cannot create clinical-only discharge summary');
+
+  const recNewBothWithDiag = await fetch(`${baseUrl}/api/documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${receptionToken}` },
+    body: JSON.stringify({
+      ...createPayload,
+      idempotencyKey: `${idempKey}-rec-newdiag`,
+    }),
+  });
+  assert.equal(recNewBothWithDiag.status, 403, 'Receptionist cannot independently author clinical diagnosis/plan');
+
+  const recApproveAttempt = await fetch(`${baseUrl}/api/documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${receptionToken}` },
+    body: JSON.stringify({
+      patientId: targetPatient.id,
+      documentType: 'receipt',
+      language: 'en',
+      approveClinical: true,
+      patient: { name: targetPatient.name },
+      receiptItems: [{ description: 'Consultation', quantity: 1, unitPrice: 300, amount: 300 }],
+      idempotencyKey: `${idempKey}-rec-approve`,
+    }),
+  });
+  assert.equal(recApproveAttempt.status, 403, 'Receptionist cannot approve clinical summaries');
+
+  const recAlterDiagAttempt = await fetch(`${baseUrl}/api/documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${receptionToken}` },
+    body: JSON.stringify({
+      ...createPayload,
+      parentDocumentId: docApproved.id,
+      documentGroupId: docApproved.document_group_id,
+      clinical: { ...docApproved.clinical_data, diagnosis: ['Altered diagnosis by reception'] },
+      idempotencyKey: `${idempKey}-rec-alterdiag`,
+    }),
+  });
+  assert.equal(recAlterDiagAttempt.status, 403, 'Receptionist cannot alter doctor-authorized clinical diagnosis');
+
+  // Allowed: Receptionist updates receipt/patient snapshot on doctor-approved combined doc without changing clinical fields -> preserves approval!
+  const recValidCombinedUpdate = await fetch(`${baseUrl}/api/documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${receptionToken}` },
+    body: JSON.stringify({
+      patientId: targetPatient.id,
+      documentType: 'both',
+      language: docApproved.language,
+      documentDate: docApproved.document_date,
+      patient: { ...docApproved.patient_snapshot, fileNumber: '4491-UPD' },
+      clinical: docApproved.clinical_data,
+      receiptItems: [{ description: 'Consultation', quantity: 1, unitPrice: 500, amount: 500 }],
+      paymentDetails: { status: 'Paid', method: 'UPI', reference: 'UPI-123' },
+      parentDocumentId: docApproved.id,
+      documentGroupId: docApproved.document_group_id,
+      idempotencyKey: `${idempKey}-rec-valid-upd`,
+    }),
+  });
+  assert.equal(recValidCombinedUpdate.status, 201, 'Receptionist must be able to update receipt/admin info on approved combined doc');
+  const recUpdDoc = (await recValidCombinedUpdate.json()).document;
+  assert.equal(recUpdDoc.clinical_data?.approval?.status, 'approved', 'Doctor approval must be preserved');
+  assert.equal(recUpdDoc.clinical_data?.approval?.approvedByName, 'Dr. Ezhil');
+
+  // Allowed: Receptionist creates & downloads Receipt
+  const recReceiptRes = await fetch(`${baseUrl}/api/documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${receptionToken}` },
+    body: JSON.stringify({
+      patientId: targetPatient.id,
+      documentType: 'receipt',
+      language: 'ta',
+      documentDate: '2026-12-20',
+      patient: { name: targetPatient.name, age: '35', sex: 'F' },
+      receiptItems: [{ description: 'Consultation', quantity: 1, unitPrice: 300, amount: 300 }],
+      paymentDetails: { status: 'Paid', method: 'Cash' },
+      idempotencyKey: `${idempKey}-rec-rcpt`,
+    }),
+  });
+  assert.equal(recReceiptRes.status, 201);
+  const recReceiptDoc = (await recReceiptRes.json()).document;
+
+  // 14c. Accountant: creates & downloads Receipt, views billing/receipt portion of `both` with clinical data redacted, blocked from `discharge_summary` & `both` creation
+  const acctReceiptRes = await fetch(`${baseUrl}/api/documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accountantToken}` },
+    body: JSON.stringify({
+      patientId: targetPatient.id,
+      documentType: 'receipt',
+      language: 'bilingual',
+      documentDate: '2026-12-20',
+      patient: { name: targetPatient.name },
+      receiptItems: [{ description: 'Crown', quantity: 1, unitPrice: 3500, amount: 3500 }],
+      paymentDetails: { status: 'Paid', method: 'Card' },
+      idempotencyKey: `${idempKey}-acct-rcpt`,
+    }),
+  });
+  assert.equal(acctReceiptRes.status, 201, 'Accountant must be able to create Receipts');
+  const acctReceiptDoc = (await acctReceiptRes.json()).document;
+
+  const acctBothPdf = await fetch(`${baseUrl}/api/documents/${docApproved.id}/pdf`, {
+    headers: { Authorization: `Bearer ${accountantToken}` },
+  });
+  assert.equal(acctBothPdf.status, 200, 'Accountant can download receipt-only PDF of combined document');
+  const acctBothBuf = Buffer.from(await acctBothPdf.arrayBuffer());
+  assert.equal(countPdfPages(acctBothBuf), 1, 'Accountant PDF for combined document must only include 1 Receipt page');
+
+  const acctBothGet = await fetch(`${baseUrl}/api/documents/${docApproved.id}`, {
+    headers: { Authorization: `Bearer ${accountantToken}` },
+  });
+  assert.equal(acctBothGet.status, 200);
+  const acctBothJson = await acctBothGet.json();
+  assert.deepEqual(acctBothJson.document.clinical_data, {}, 'Clinical data must be redacted for Accountant');
+
+  const acctCreateBoth = await fetch(`${baseUrl}/api/documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accountantToken}` },
+    body: JSON.stringify({ ...createPayload, documentType: 'both', idempotencyKey: `${idempKey}-acct-both` }),
+  });
+  assert.equal(acctCreateBoth.status, 403, 'Accountant cannot create combined discharge_summary + receipt');
+
+  // Test 15: Independent 3-PDF Split Downloads (Saved + Preview, EN/TA/Bilingual, Filenames & Page Counts)
+  for (const lang of ['en', 'ta', 'bilingual']) {
+    const pBoth = await fetch(`${baseUrl}/api/documents/preview-pdf`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${doctorToken}` },
+      body: JSON.stringify({
+        documentType: 'both',
+        language: lang,
+        documentDate: '2026-12-20',
+        patient: { name: 'Mrs. Jenitha Mablin', age: '44', sex: 'F', fileNumber: '3699' },
+        clinical: aiApiJson.formatted.clinical,
+        receiptItems: [{ description: 'RCT', quantity: 1, unitPrice: 2500, amount: 2500 }],
+        download: true,
+      }),
+    });
+    assert.equal(pBoth.status, 200);
+    assert.ok(pBoth.headers.get('content-disposition')?.includes('VDC_Complete_Document_3699.pdf'));
+    const pBothBuf = Buffer.from(await pBoth.arrayBuffer());
+    assert.ok(countPdfPages(pBothBuf) >= 2, `Expected >=2 pages for both (${lang})`);
+
+    const pDs = await fetch(`${baseUrl}/api/documents/preview-pdf`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${receptionToken}` },
+      body: JSON.stringify({
+        documentType: 'discharge_summary',
+        language: lang,
+        documentDate: '2026-12-20',
+        patient: { name: 'Mrs. Jenitha Mablin', age: '44', sex: 'F', fileNumber: '3699' },
+        clinical: aiApiJson.formatted.clinical,
+        download: true,
+      }),
+    });
+    assert.equal(pDs.status, 200);
+    assert.ok(pDs.headers.get('content-disposition')?.includes('VDC_Discharge_Summary_3699.pdf'));
+    const pDsBuf = Buffer.from(await pDs.arrayBuffer());
+    assert.equal(countPdfPages(pDsBuf), 1, `Expected 1 page for summary (${lang})`);
+
+    const pRec = await fetch(`${baseUrl}/api/documents/preview-pdf`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accountantToken}` },
+      body: JSON.stringify({
+        documentType: 'receipt',
+        language: lang,
+        documentDate: '2026-12-20',
+        patient: { name: 'Mrs. Jenitha Mablin', age: '44', sex: 'F', fileNumber: '3699' },
+        receiptItems: [{ description: 'RCT', quantity: 1, unitPrice: 2500, amount: 2500 }],
+        download: true,
+      }),
+    });
+    assert.equal(pRec.status, 200);
+    assert.ok(pRec.headers.get('content-disposition')?.includes('VDC_Receipt_3699.pdf'));
+    const pRecBuf = Buffer.from(await pRec.arrayBuffer());
+    assert.equal(countPdfPages(pRecBuf), 1, `Expected 1 page for receipt (${lang})`);
+  }
+
+  // Verify saved combined doc supports ?part=discharge_summary, ?part=receipt, ?part=both + Accountant restriction on part=discharge_summary
+  const savedPartDs = await fetch(`${baseUrl}/api/documents/${docApproved.id}/pdf?download=true&part=discharge_summary`, {
+    headers: { Authorization: `Bearer ${receptionToken}` },
+  });
+  assert.equal(savedPartDs.status, 200);
+  assert.ok(savedPartDs.headers.get('content-disposition')?.includes('VDC_Discharge_Summary_9999.pdf'));
+  assert.equal(countPdfPages(Buffer.from(await savedPartDs.arrayBuffer())), 1);
+
+  const savedPartRec = await fetch(`${baseUrl}/api/documents/${docApproved.id}/pdf?download=true&part=receipt`, {
+    headers: { Authorization: `Bearer ${accountantToken}` },
+  });
+  assert.equal(savedPartRec.status, 200);
+  assert.ok(savedPartRec.headers.get('content-disposition')?.includes('VDC_Receipt_9999.pdf'));
+  assert.equal(countPdfPages(Buffer.from(await savedPartRec.arrayBuffer())), 1);
+
+  const acctSavedPartDsForbidden = await fetch(`${baseUrl}/api/documents/${docApproved.id}/pdf?download=true&part=discharge_summary`, {
+    headers: { Authorization: `Bearer ${accountantToken}` },
+  });
+  assert.equal(acctSavedPartDsForbidden.status, 403, 'Accountant must receive 403 for part=discharge_summary');
+  console.log('✅ Test 15 (3 independent PDF downloads: Both, Summary, Receipt across EN/TA/Bilingual & roles): PASSED');
+
+  // Cleanup Role Test docs
+  for (const id of [docApproved.id, recUpdDoc.id, recReceiptDoc.id, acctReceiptDoc.id]) {
+    const del = await fetch(`${baseUrl}/api/documents/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(del.status, 200, `Admin cleanup DELETE failed for ${id}`);
+  }
+  console.log('✅ Test 14 (Multi-role RBAC: Admin, Doctor, Dentist, Receptionist, Accountant + Clinical Approval lock): PASSED');
+
   // Clean up test activity logs created by the test documents
   await sb.from('activity_log').delete().eq('patient_id', targetPatient.id).like('text', '%VDC-%');
   await sb.from('activity_log').delete().eq('patient_id', targetPatient.id).like('text', '%DS-%');
+  await sb.from('activity_log').delete().eq('patient_id', targetPatient.id).like('text', '%REC-%');
 
   console.log('✅ Test 10, 12 & 13 (Supabase save, idempotency, version history, PDF download, DB immutability, cleanup): PASSED');
 }

@@ -44,6 +44,7 @@ export default function StaffManagementPage() {
   const rolesList = [
     { id: 'super_admin', name: 'Super Admin' },
     { id: 'admin', name: 'Admin' },
+    { id: 'doctor', name: 'Doctor' },
     { id: 'dentist', name: 'Dentist' },
     { id: 'receptionist', name: 'Receptionist' },
     { id: 'accountant', name: 'Accountant' },
@@ -56,6 +57,7 @@ export default function StaffManagementPage() {
     { id: 'appointments', name: 'Appointments', actions: ['view', 'create', 'edit', 'delete'] },
     { id: 'treatments', name: 'Treatments', actions: ['view', 'create', 'edit', 'delete'] },
     { id: 'prescriptions', name: 'Prescriptions', actions: ['view', 'create', 'edit', 'delete'] },
+    { id: 'discharge_documents', name: 'Discharge & Receipts', actions: ['view', 'create', 'edit', 'delete'] },
     { id: 'clinical_records', name: 'Clinical Records', actions: ['view', 'create', 'edit', 'delete'] },
     { id: 'billing', name: 'Billing', actions: ['view', 'create', 'refund'] },
     { id: 'inventory', name: 'Inventory', actions: ['view', 'manage'] },

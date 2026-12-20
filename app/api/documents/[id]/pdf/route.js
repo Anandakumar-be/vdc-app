@@ -7,14 +7,16 @@ import {
   tryUploadPdfToStorage,
 } from '@/lib/discharge-documents-store';
 import { generateDischargeAndReceiptPDF } from '@/lib/discharge-pdf';
+import { buildDocumentFilename } from '@/lib/document-helpers';
 
 export async function GET(request, { params }) {
   try {
     const { searchParams } = new URL(request.url);
     const isDownload = searchParams.get('download') === 'true';
+    const requestedPart = searchParams.get('part');
     const action = isDownload ? 'export' : 'view';
 
-    const { user, errorResponse } = await requireDocumentPermission(request, action);
+    const { role, errorResponse } = await requireDocumentPermission(request, action);
     if (errorResponse) return errorResponse;
 
     const { id } = await params;
@@ -23,31 +25,56 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: 'Document not found' }, { status: 404 });
     }
 
-    if (String(user?.role || '').toLowerCase().trim() === 'accountant' && doc.document_type === 'discharge_summary') {
-      return NextResponse.json({ error: 'Forbidden: Accountant role cannot access clinical-only discharge summaries.' }, { status: 403 });
+    if (
+      role === 'accountant' &&
+      (doc.document_type === 'discharge_summary' ||
+        requestedPart === 'discharge_summary' ||
+        requestedPart === 'both')
+    ) {
+      return NextResponse.json(
+        { error: 'Forbidden: Accountant role cannot access clinical discharge summaries.' },
+        { status: 403 }
+      );
     }
 
+    const validPart = ['discharge_summary', 'receipt', 'both'].includes(requestedPart)
+      ? requestedPart
+      : null;
+
+    // Accountants viewing/downloading a combined document only receive the Receipt page
+    const effectiveType =
+      role === 'accountant'
+        ? 'receipt'
+        : validPart || doc.document_type || 'both';
+
+    const canReuseStored = effectiveType === doc.document_type;
     const supabase = getServerDB();
-    let pdfBuffer = await tryDownloadPdfFromStorage(supabase, doc.storage_path);
+    let pdfBuffer = canReuseStored
+      ? await tryDownloadPdfFromStorage(supabase, doc.storage_path)
+      : null;
 
     if (!pdfBuffer) {
       pdfBuffer = await generateDischargeAndReceiptPDF({
-        documentType: doc.document_type,
+        documentType: effectiveType,
         language: doc.language,
         documentDate: doc.document_date,
         documentNumber: doc.document_number,
         patient: doc.patient_snapshot || {},
-        clinical: doc.clinical_data || {},
-        receiptItems: doc.receipt_data?.items || [],
-        sectionOrder: doc.clinical_data?.sectionOrder,
+        clinical: effectiveType === 'receipt' ? {} : (doc.clinical_data || {}),
+        receiptItems: effectiveType === 'discharge_summary' ? [] : (doc.receipt_data?.items || []),
+        sectionOrder: effectiveType === 'receipt' ? undefined : doc.clinical_data?.sectionOrder,
       });
 
-      if (doc.storage_path) {
+      if (doc.storage_path && canReuseStored) {
         await tryUploadPdfToStorage(supabase, doc.storage_path, pdfBuffer);
       }
     }
 
-    const safeFileName = `${doc.document_number || doc.id}.pdf`.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeFileName = buildDocumentFilename(effectiveType, {
+      fileNumber: doc.patient_snapshot?.fileNumber || doc.file_number,
+      documentNumber: doc.document_number,
+      documentDate: doc.document_date,
+    });
     const disposition = isDownload
       ? `attachment; filename="${safeFileName}"`
       : `inline; filename="${safeFileName}"`;
